@@ -71,8 +71,8 @@
             android:layout_width="match_parent"
             android:layout_height="150dp"
             android:layout_marginBottom="16dp"
-            android:layout_marginStart="24dp"
-            android:layout_marginEnd="24dp" />
+            android:layout_marginStart="0dp"
+            android:layout_marginEnd="0dp" />
 
         <com.jingxin.jingxinmusic.view.ProgressPanel
             android:id="@+id/iv2_progress"

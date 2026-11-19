@@ -36,6 +36,8 @@ public class RotatingCoverView extends AppCompatImageView {
     private boolean isRotating = false;
     private boolean userPaused = false;
     private boolean vinylMode = false;
+    // 点击封面启停旋转开关（默认开；沉浸横屏矩形封面等场景关闭，点击不再触发旋转）
+    private boolean clickToggleEnabled = true;
     
     // 预制黑胶盘位图
     private Bitmap vinylDiscBitmap = null;
@@ -59,6 +61,7 @@ public class RotatingCoverView extends AppCompatImageView {
         });
         
         setOnClickListener(v -> {
+            if (!clickToggleEnabled) return;
             if (isRotating) {
                 userPaused = true;
                 stopRotation();
@@ -67,6 +70,11 @@ public class RotatingCoverView extends AppCompatImageView {
                 startRotation();
             }
         });
+    }
+
+    /** 点击封面启停旋转开关（false=点击不响应，消费事件不透传） */
+    public void setClickToggleEnabled(boolean enabled) {
+        this.clickToggleEnabled = enabled;
     }
     
     private boolean vinylLoadFailed = false;

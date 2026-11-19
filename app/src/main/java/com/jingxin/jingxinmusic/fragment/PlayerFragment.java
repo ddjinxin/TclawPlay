@@ -180,6 +180,18 @@ public class PlayerFragment extends BaseFloatFragment {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
+            if (MusicPlayerService.ACTION_ARTIST_RESOLVED.equals(action)) {
+                // 播放时歌手兑底完成：修正本页显示副本（本页歌对象是广播副本，Service 侧实例已修好）
+                String path = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_PATH);
+                if (song != null && song.filePath != null && song.filePath.equals(path)) {
+                    song.artist = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_ARTIST);
+                    String resolvedTitle = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_TITLE);
+                    if (resolvedTitle != null && !resolvedTitle.isEmpty()) song.title = resolvedTitle;
+                    song.displayName = song.artist + " - " + song.title;
+                    stateHub.setSong(song); // 轻刷新标题栏/舞台组件文本（不触发频谱/歌词重建）
+                }
+                return;
+            }
             if (MusicPlayerService.ACTION_SONG_CHANGED.equals(action)) {
                 // 切歌了，更新所有 UI
                 Song newSong = Song.fromIntent(intent);
@@ -701,6 +713,7 @@ public class PlayerFragment extends BaseFloatFragment {
         // 注册广播接收器（监听切歌和播放状态）
             IntentFilter filter = new IntentFilter();
             filter.addAction(MusicPlayerService.ACTION_SONG_CHANGED);
+            filter.addAction(MusicPlayerService.ACTION_ARTIST_RESOLVED);
             filter.addAction(MusicPlayerService.ACTION_PLAY_STATE_CHANGED);
             filter.addAction(MusicPlayerService.ACTION_PLAY_ORDER_CHANGED);
             filter.addAction(MusicPlayerService.ACTION_THEME_CHANGED);

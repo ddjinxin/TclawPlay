@@ -59,9 +59,11 @@ import okhttp3.OkHttpClient;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -107,6 +109,9 @@ public class MusicPlayerService extends Service {
     // 音效预设变更广播（设置页切换预设后通知 Service 立即生效，不重启播放）
     public static final String ACTION_EFFECT_PRESET_CHANGED = "com.jingxin.jingxinmusic.EFFECT_PRESET_CHANGED";
     public static final String EXTRA_EFFECT_PRESET = "effect_preset";
+
+    // 播放时歌手兑底解析完成（UI 修正当前歌曲的显示副本）
+    public static final String ACTION_ARTIST_RESOLVED = "com.jingxin.jingxinmusic.ARTIST_RESOLVED";
     // 音量均衡开关变更广播（设置页切换后通知 Service）
     public static final String ACTION_VOLUME_NORMALIZE_CHANGED = "com.jingxin.jingxinmusic.VOLUME_NORMALIZE_CHANGED";
 
@@ -177,6 +182,11 @@ public class MusicPlayerService extends Service {
 
     // Service 自己的封面加载线程池（PlayerActivity 不在前台时保证封面也能加载）
     private ExecutorService coverExecutor;
+
+    // 播放时歌手兑底提取线程 + 会话内已尝试路径（防重复打开文件）
+    private ExecutorService artistResolveExecutor;
+    private final Set<String> artistResolveTriedPaths =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private Player.Listener playerListener;
 
@@ -490,7 +500,7 @@ public class MusicPlayerService extends Service {
             MediaMetadataCompat.Builder initBuilder = new MediaMetadataCompat.Builder()
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, lastSong.title)
                     .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, lastSong.title)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastSong.artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, Song.displayArtist(lastSong.artist))
                     .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, lastSong.album)
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, lastSong.duration);
             mediaSession.setMetadata(initBuilder.build());
@@ -591,6 +601,10 @@ public class MusicPlayerService extends Service {
         if (coverExecutor != null) {
             coverExecutor.shutdownNow();
             coverExecutor = null;
+        }
+        if (artistResolveExecutor != null) {
+            artistResolveExecutor.shutdownNow();
+            artistResolveExecutor = null;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -834,6 +848,9 @@ public class MusicPlayerService extends Service {
         }
         this.currentIndex = position;
 
+        // 播放时歌手兑底：artist 无效的本地歌曲（U盘遍历/车机 MediaStore 残留）后台从文件内嵌标签提取
+        resolveArtistInBackground(song);
+
         // 音量均衡：切歌入口统一应用/归零增益（内部自带网络流归零逻辑）
         applyVolumeNormalize(song);
 
@@ -885,6 +902,60 @@ public class MusicPlayerService extends Service {
         }
 
         startPlayback(song, playUri, position);
+    }
+
+    // ========== 播放时歌手兑底 ==========
+
+    /**
+     * 起播时歌手无效（U盘遍历写死 unknown / 车机 MediaStore 解析残留空值）→
+     * 后台从文件提取：内嵌 ARTIST → ALBUMARTIST → 文件名"歌手 - 歌名"解析。
+     * 每首歌每会话只尝试一次（含失败），不阻塞起播；成功后刷新通知/MediaSession/迷你栏/播放页。
+     */
+    private void resolveArtistInBackground(Song song) {
+        if (song == null || song.sourceType != Song.SOURCE_LOCAL) return;
+        final String path = song.filePath;
+        if (path == null || path.isEmpty()) return;
+        if (path.startsWith("http") || path.startsWith("content://")
+                || path.startsWith("bili://") || path.startsWith("radio://")) return;
+        if (!MusicScanner.isInvalidArtist(song.artist)) return;
+        if (!artistResolveTriedPaths.add(path)) return;
+        if (artistResolveExecutor == null) {
+            artistResolveExecutor = Executors.newSingleThreadExecutor();
+        }
+        final Song target = song;
+        artistResolveExecutor.execute(() -> {
+            String[] result = MusicScanner.extractArtistFromFile(path);
+            if (result == null || result[0] == null || result[0].isEmpty()) return;
+            final String artist = result[0];
+            final String cleanedTitle = result[1];
+            handler.post(() -> {
+                // 优先修当前歌实例（通知/MediaSession 都读它）；已切歌则只修原对象（列表同引用）
+                Song cur = getCurrentSong();
+                Song eff = (cur != null && path.equals(cur.filePath)) ? cur
+                        : (target.filePath != null && target.filePath.equals(path) ? target : null);
+                if (eff == null) return;
+                eff.artist = artist;
+                if (cleanedTitle != null && eff.title != null && eff.title.startsWith(artist)) {
+                    eff.title = cleanedTitle; // 文件名解析出的歌手同步拆掉标题前缀，避免"歌手 - 歌手 - 歌名"
+                }
+                eff.displayName = artist + " - " + (eff.title != null ? eff.title : "");
+                if (eff == cur) {
+                    updateNotification();
+                    updateMediaSessionMetadata();
+                    sendPlayStateBroadcast();
+                    sendArtistResolvedBroadcast(eff);
+                }
+            });
+        });
+    }
+
+    /** 歌手解析完成广播：持有 fromIntent 副本的界面（播放页等）据此修正显示 */
+    private void sendArtistResolvedBroadcast(Song song) {
+        Intent intent = new Intent(ACTION_ARTIST_RESOLVED);
+        intent.putExtra(EXTRA_SONG_PATH, song.filePath);
+        intent.putExtra(EXTRA_SONG_TITLE, song.title);
+        intent.putExtra(EXTRA_SONG_ARTIST, song.artist);
+        sendBroadcast(intent);
     }
 
     // ========== 音量均衡（方案 C） ==========
@@ -1551,7 +1622,7 @@ public class MusicPlayerService extends Service {
     private String computeMetadataKey() {
         Song currentSong = getCurrentSong();
         if (currentSong == null) return null;
-        String artist = (currentSong.artist != null && !currentSong.artist.isEmpty()) ? currentSong.artist : "未知歌手";
+        String artist = Song.displayArtist(currentSong.artist);
         String coverName = com.jingxin.jingxinmusic.model.Song.toFileName(currentSong.title, currentSong.artist) + ".jpg";
         File cacheCoverFile = new File(com.jingxin.jingxinmusic.util.CoverLoader.getCoverDir(this), coverName);
         String coverFingerprint = (cacheCoverFile.exists() && cacheCoverFile.length() > 0)
@@ -1577,8 +1648,8 @@ public class MusicPlayerService extends Service {
         Song currentSong = getCurrentSong();
         if (currentSong == null || mediaSession == null) return;
 
-        // artist 为空时填充默认值，否则乐酷桌面 a51.i() 检查 TextUtils.isEmpty(artist) 会跳过不显示
-        String artist = (currentSong.artist != null && !currentSong.artist.isEmpty()) ? currentSong.artist : "未知歌手";
+        // 无效歌手（<unknown>/空）重空显示：乐酷桌面遇空 artist 会跳过该行不显示，等效隐藏
+        String artist = Song.displayArtist(currentSong.artist);
 
         // 封面指纹：缓存文件长度+修改时间（文件不变则指纹不变）。
         // 不能用 bitmap.hashCode()：每次解码都是新对象，对象哈希天然不同会导致去重失效。
@@ -1752,8 +1823,8 @@ public class MusicPlayerService extends Service {
         Song currentSong = getCurrentSong();
         if (currentSong != null) {
             title = currentSong.title;
-            String artist = currentSong.artist != null ? currentSong.artist : "";
-            text = artist + " - " + title;
+            String artist = Song.displayArtist(currentSong.artist);
+            text = artist.isEmpty() ? title : artist + " - " + title;
         }
 
         boolean playing = isPlaying();

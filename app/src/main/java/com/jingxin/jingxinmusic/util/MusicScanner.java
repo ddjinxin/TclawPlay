@@ -820,6 +820,75 @@ public class MusicScanner {
     }
 
     /**
+     * 歌手信息是否无效（空/<unknown>/unknown）。
+     * U盘文件遍历写死的 unknown、车机 MediaStore 解析不出的空值均属此类。
+     */
+    public static boolean isInvalidArtist(String artist) {
+        return artist == null || artist.isEmpty()
+                || "<unknown>".equals(artist) || "unknown".equalsIgnoreCase(artist);
+    }
+
+    /**
+     * 播放时兑底：直接从文件提取歌手（内嵌 ARTIST → ALBUMARTIST → 文件名"歌手 - 歌名"解析）。
+     * 供 Service 起播时对 artist 无效的本地歌曲调用，一次几十毫秒、后台线程执行，不影响起播。
+     * @return [0]=歌手；[1]=拆出歌手后的歌名，仅当歌手来自文件名解析时非 null，整体失败返回 null
+     */
+    public static String[] extractArtistFromFile(String filePath) {
+        if (filePath == null) return null;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(filePath);
+            String artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+            if (artist != null && !artist.isEmpty() && !"<unknown>".equals(artist)) {
+                return new String[]{artist, null};
+            }
+            artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST);
+            if (artist != null && !artist.isEmpty() && !"<unknown>".equals(artist)) {
+                return new String[]{artist, null};
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "播放时歌手提取失败: " + filePath + " - " + e.getMessage());
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+        // 内嵌标签无歌手（或打开失败）→ 解析文件名"歌手 - 歌名"
+        return parseArtistFromFileName(new File(filePath).getName());
+    }
+
+    /**
+     * 文件名解析歌手："歌手 - 歌名"/"歌手-歌名"/"歌手·歌名" 取左侧为歌手、右侧为歌名。
+     * 保守策略：左侧为空、超 30 字或纯数字（序号）视为解析失败，宁缺毋错。
+     * @return [歌手, 歌名] 或 null
+     */
+    private static String[] parseArtistFromFileName(String fileName) {
+        if (fileName == null) return null;
+        String name = fileName;
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) name = name.substring(0, dot);
+        name = name.trim();
+        if (name.isEmpty()) return null;
+        String[] seps = {" - ", "-", "·", "—"};
+        for (String sep : seps) {
+            int idx = name.indexOf(sep);
+            if (idx <= 0 || idx + sep.length() >= name.length()) continue;
+            String left = name.substring(0, idx).trim();
+            if (left.isEmpty() || left.length() > 30) continue;
+            boolean allDigit = true;
+            for (int i = 0; i < left.length(); i++) {
+                if (!Character.isDigit(left.charAt(i))) { allDigit = false; break; }
+            }
+            if (allDigit) continue;
+            String right = name.substring(idx + sep.length()).trim();
+            if (right.isEmpty()) continue;
+            return new String[]{left, right};
+        }
+        return null;
+    }
+
+    /**
      * 从文件构建 Song 对象
      */
     private static Song buildSongFromFile(File file) {

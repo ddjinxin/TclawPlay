@@ -223,7 +223,7 @@ public class MainFragment extends BaseFloatFragment {
                 String title = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_TITLE);
                 String artist = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_ARTIST);
                 miniSongTitle.setText(title);
-                miniSongArtist.setText(artist);
+                miniSongArtist.setText(Song.displayArtist(artist));
                 miniPlayerWrap.setVisibility(View.VISIBLE);
                 if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
                 // 电台：favicon 直载 mini 封面 + 主色取色（不走歌名搜图链路）
@@ -250,7 +250,7 @@ public class MainFragment extends BaseFloatFragment {
                 String artist = intent.getStringExtra(MusicPlayerService.EXTRA_SONG_ARTIST);
                 if (title != null) {
                     miniSongTitle.setText(title);
-                    miniSongArtist.setText(artist);
+                    miniSongArtist.setText(Song.displayArtist(artist));
                     miniPlayerWrap.setVisibility(View.VISIBLE);
                     if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
                 }
@@ -2230,7 +2230,7 @@ public class MainFragment extends BaseFloatFragment {
             Song currentSong = playerBinder.getCurrentSong();
             if (currentSong != null && currentSong.title != null) {
                 miniSongTitle.setText(currentSong.title);
-                miniSongArtist.setText(currentSong.artist != null ? currentSong.artist : "");
+                miniSongArtist.setText(Song.displayArtist(currentSong.artist));
                 miniPlayerWrap.setVisibility(View.VISIBLE);
                 if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
                 miniPlayPause.setImageResource(playerBinder.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play);

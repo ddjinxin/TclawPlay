@@ -49,6 +49,7 @@ public class LrcParser {
             }
 
             // 提取时间标签
+            List<long[]> tags = new ArrayList<>(); // [0]=ms, [1]=tagStart, [2]=tagEnd
             List<Long> times = new ArrayList<>();
             Matcher timeMatcher = TIME_PATTERN.matcher(line);
             while (timeMatcher.find()) {
@@ -62,9 +63,53 @@ public class LrcParser {
                 }
                 long timeMs = min * 60000L + sec * 1000L + ms;
                 times.add(timeMs);
+                tags.add(new long[]{timeMs, timeMatcher.start(), timeMatcher.end()});
             }
 
             if (times.isEmpty()) continue;
+
+            // 字级 LRC 识别：相邻时间标签之间存在非空白文本。
+            // 标准 LRC 的多标签只出现在行首（共享一行文本），标签之间没有文本；
+            // 字级（KRC 转写）LRC 的每个字前都有自己的时间标签。
+            boolean wordLevel = false;
+            for (int i = 0; i + 1 < tags.size(); i++) {
+                String between = line.substring((int) tags.get(i)[2], (int) tags.get(i + 1)[1]);
+                if (!between.trim().isEmpty()) {
+                    wordLevel = true;
+                    break;
+                }
+            }
+
+            if (wordLevel) {
+                // 一个文件行 = 一句歌词：行首标签为句起点，句内每字带 startTime/duration，
+                // 产出与 KRC 等效的 words 结构（视图层自动走逐字卡拉OK渲染）
+                long lineStart = tags.get(0)[0];
+                List<KrcParser.LyricWord> words = new ArrayList<>();
+                StringBuilder textSb = new StringBuilder();
+                for (int i = 0; i < tags.size(); i++) {
+                    int txtStart = (int) tags.get(i)[2];
+                    int txtEnd = i + 1 < tags.size() ? (int) tags.get(i + 1)[1] : line.length();
+                    String wText = line.substring(txtStart, txtEnd);
+                    if (wText.trim().isEmpty()) continue; // 行尾冗余标签（下一行起始的重复标记）
+                    KrcParser.LyricWord word = new KrcParser.LyricWord();
+                    word.startTime = tags.get(i)[0];
+                    long nextStart = i + 1 < tags.size() ? tags.get(i + 1)[0] : word.startTime + 400;
+                    word.duration = Math.max(50, nextStart - word.startTime);
+                    word.offset = word.startTime - lineStart;
+                    word.text = wText;
+                    words.add(word);
+                    textSb.append(wText);
+                }
+                if (!words.isEmpty()) {
+                    KrcParser.LyricLine lyricLine = new KrcParser.LyricLine();
+                    lyricLine.startTime = lineStart;
+                    lyricLine.duration = 0; // 末尾统一按行级规约计算
+                    lyricLine.text = textSb.toString().trim();
+                    lyricLine.words = words;
+                    data.lines.add(lyricLine);
+                }
+                continue;
+            }
 
             // 提取歌词文本（去掉所有时间标签）
             String text = TIME_PATTERN.matcher(line).replaceAll("").trim();

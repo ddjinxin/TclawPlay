@@ -525,7 +525,7 @@ private void revealTopBar() {
         if (lastPlaylist != null && qi >= 0 && qi < lastPlaylist.size()) {
             Song s = lastPlaylist.get(qi);
             String title = s.title != null ? s.title : "";
-            String artist = s.artist != null ? s.artist : "";
+            String artist = Song.displayArtist(s.artist);
             if (!title.equals(lastTitleSet)) { cardTitleTv.setText(title); lastTitleSet = title; }
             if (!artist.equals(lastArtistSet)) { cardArtistTv.setText(artist); lastArtistSet = artist; }
         }

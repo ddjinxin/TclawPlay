@@ -67,7 +67,7 @@ public class SongTitleBar extends LinearLayout {
     /** 歌曲信息更新（标题+歌手一次性） */
     public void setSong(Song song) {
         tvSongName.setText(song == null ? "未知歌曲" : song.title);
-        tvArtist.setText(song == null ? "未知歌手" : song.artist);
+        tvArtist.setText(song == null ? "" : Song.displayArtist(song.artist));
     }
 
     /** 主题染色：标题+歌手同色 */

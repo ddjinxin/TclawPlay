@@ -135,6 +135,7 @@ public class ImmersivePageV2 extends StagePage {
         infoFlowL = landscapeRoot.findViewById(R.id.iv2_info_land);
         coverCol = landscapeRoot.findViewById(R.id.iv2_cover_col_land);
         coverL = landscapeRoot.findViewById(R.id.iv2_cover_land);
+        coverL.setClickToggleEnabled(false); // 沉浸封面静态展示：点击不旋转
         titleL = landscapeRoot.findViewById(R.id.iv2_title_land);
         lyricL = landscapeRoot.findViewById(R.id.iv2_lyric_land);
         spectrumL = landscapeRoot.findViewById(R.id.iv2_spectrum_land);

@@ -674,7 +674,7 @@ public class MiniFloatService extends Service {
 
     private void updateSongUI(Song song) {
         if (tvTitle != null) tvTitle.setText(song.title != null ? song.title : "");
-        if (tvArtist != null) tvArtist.setText(song.artist != null ? song.artist : "");
+        if (tvArtist != null) tvArtist.setText(Song.displayArtist(song.artist));
     }
 
     private void loadLyric(Song song) {

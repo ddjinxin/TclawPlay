@@ -319,6 +319,15 @@ public class Song {
     }
 
     /**
+     * 显示用歌手名：无效（null/空/<unknown>/unknown）一律返回空白串，
+     * 界面上不再出现 <unknown> 字样。仅用于展示，匹配/搜索链路自行转换。
+     */
+    public static String displayArtist(String artist) {
+        return (artist == null || artist.isEmpty()
+                || "<unknown>".equals(artist) || "unknown".equalsIgnoreCase(artist)) ? "" : artist;
+    }
+
+    /**
      * 去掉标题中的歌手名（开头或末尾均可）
      * 开头匹配格式：歌手 - 歌名、歌手-歌名、歌手·歌名、歌手_歌名
      * 末尾匹配格式：歌名 - 歌手、歌名-歌手、歌名·歌手、歌名_歌手

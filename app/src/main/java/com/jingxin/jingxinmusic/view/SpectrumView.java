@@ -64,7 +64,7 @@ public class SpectrumView extends View {
     private static final int COLUMNAR_COUNT_LANDSCAPE = 128;
     private static final int COLUMNAR_COUNT_PORTRAIT = 64;
     private int columnarCount = COLUMNAR_COUNT_PORTRAIT;
-    // 渐变柱状：柱数随宽度（min(宽/25, 1023)/2+1 个 bin，渲染时对称镜像×2）
+    // 渐变柱状：柱数随宽度（左右各留5px，柱宽20px、柱距预算30px，镜像 2×bin）
     private int gradCount = 22;
     private final GradientSpectrumPipeline gradPipe = new GradientSpectrumPipeline(); // 渐变柱状数据管线
     private final Paint gradPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -752,8 +752,8 @@ public class SpectrumView extends View {
                     rebuildArrays();
                 }
             }
-            // 渐变柱状模式：随宽度重算（镜像 2×bin 总宽不超过视宽，绘制水平居中）
-            int newGradCount = Math.max(1, Math.min(w / 25, 1023) / 2);
+            // 渐变柱状模式：随宽度重算（左右各留5px，柱宽20px、柱距预算30px，镜像 2×bin）
+            int newGradCount = Math.max(1, Math.min((w - 10) / 30, 1023) / 2);
             if (newGradCount != gradCount) {
                 gradCount = newGradCount;
                 if (currentStyle == STYLE_GRADIENT) {
@@ -848,19 +848,19 @@ public class SpectrumView extends View {
                 // 渐变柱状静态：任意数据下柱高均有 10px 保底，空闲画满排底柱（渐变同款，取色链同 drawGradientBars）
                 int h = getHeight();
                 int w = getWidth();
-                // 水平居中：起始 x 偏移（总宽=count×柱距，不超过视宽）
-                float xStart = (w - currentCount * 25f) / 2f;
-                if (xStart < 0f) xStart = 0f;
+// 左右各 5px：可用宽 w-10，柱宽20px，柱距自适应微调（预算30px，剩余均到间隙）——静态底柱
+                float gap = currentCount > 1 ? (w - 10 - currentCount * 20f) / (currentCount - 1) : 0f;
+                if (gap < 0f) gap = 0f;
                 int[] gradColors = customBarColors != null ? customBarColors :
                         (tintColors != null ? tintColors :
                         (isNightMode ? nightGradientColors : gradientColors));
                 for (int i = 0; i < currentCount; i++) {
-                    float x = xStart + i * 25f;
+                    float x = 5f + i * (20f + gap);
                     float top = h - 10f;
-                    gradPaint.setShader(new LinearGradient(x + 8f, h, x + 8f, top,
+                    gradPaint.setShader(new LinearGradient(x + 10f, h, x + 10f, top,
                             new int[]{gradColors[0], gradColors[1], 0x00000000},
                             null, Shader.TileMode.MIRROR));
-                    canvas.drawRoundRect(x, top, x + 16f, h, 8f, 8f, gradPaint);
+                    canvas.drawRoundRect(x, top, x + 20f, h, 7.5f, 7.5f, gradPaint);
                 }
                 gradPaint.setShader(null);
                 break;
@@ -1024,7 +1024,8 @@ public class SpectrumView extends View {
     
     /**
      * 渐变柱状（胶囊柱，几何/配色按静心规则适配）：
-     * 柱距 25px、柱宽 15px、圆角 7.5px（胶囊）；柱高 = 显示值直译像素、cap=条带高，
+     * 柱宽 20px、圆角 7.5px（胶囊）、左右各留 5px 边距、柱距随剩余宽度自适应；
+     * 柱高 = 显示值直译像素、cap=条带高，
      * 静心满幅（条带多高柱就多高，如 108px），10px 保底；
      * 每柱每帧纵向三段渐变（底段实色→中段副色→顶端透明，MIRROR），每帧 new shader 为设计取舍；
      * 颜色按静心取色链：customBarColors → 封面双色 tintColors → 昼/夜默认金渐变；
@@ -1038,21 +1039,21 @@ public class SpectrumView extends View {
         // 防越界：视图变宽（旋转/页切换/悬浮窗调整）后 currentCount 立即更新，显示数组
         // 待下一帧数据到达才重建（数据分支检测长度不足时重新 clone），窗口期按实长绘制
         int count = Math.min(currentCount, d.length);
-        // 水平居中：柱排总宽=count×柱距25，起始 x 居中（柱数已按视宽/25 整除，总宽不超过视宽）
-        float xStart = (w - count * 25f) / 2f;
-        if (xStart < 0f) xStart = 0f;
+        // 左右各 5px：可用宽 w-10，柱宽20px，柱距自适应微调（居中对称）
+        float gap = count > 1 ? (w - 10 - count * 20f) / (count - 1) : 0f;
+        if (gap < 0f) gap = 0f;
         int[] colors = customBarColors != null ? customBarColors :
                 (tintColors != null ? tintColors :
                 (isNightMode ? nightGradientColors : gradientColors));
         for (int i = 0; i < count; i++) {
             float f3 = d[i];                         // 柱高 = 显示值直译像素（静心满幅，cap=条带高）
             float top = f3 <= 10f ? h - 10f : h - f3;    // 10px 保底
-            float x = xStart + i * 25f;                          // 柱距 25px
-            float cx = x + 8f;                                // 渐变轴 = 柱中心
+            float x = 5f + i * (20f + gap);                 // 左右各 5px，柱宽 20px
+            float cx = x + 10f;                           // 渐变轴 = 柱中心
             gradPaint.setShader(new LinearGradient(cx, h, cx, top,
                     new int[]{colors[0], colors[1], 0x00000000},
                     null, Shader.TileMode.MIRROR));
-            canvas.drawRoundRect(x, top, x + 16f, h, 8f, 8f, gradPaint);
+            canvas.drawRoundRect(x, top, x + 20f, h, 7.5f, 7.5f, gradPaint);
         }
         gradPaint.setShader(null);
     }

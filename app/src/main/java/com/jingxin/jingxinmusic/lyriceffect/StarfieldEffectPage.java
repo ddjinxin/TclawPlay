@@ -90,7 +90,7 @@ public class StarfieldEffectPage extends LyricEffectPage {
         String text;
         if (song != null) {
             String t = song.title != null ? song.title : "";
-            String a = song.artist != null ? song.artist : "";
+            String a = Song.displayArtist(song.artist);
             text = a.isEmpty() ? t : t + " - " + a;
         } else {
             text = "";
