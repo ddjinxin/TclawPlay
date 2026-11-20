@@ -45,6 +45,7 @@ import com.jingxin.jingxinmusic.util.LyricFetcher;
 import com.jingxin.jingxinmusic.util.MusicScanner;
 import com.jingxin.jingxinmusic.util.CoverColorExtractor;
 import com.jingxin.jingxinmusic.util.ThemeColors;
+import com.jingxin.jingxinmusic.ui.PlaylistPopupUI;
 import com.jingxin.jingxinmusic.view.LyricView;
 import com.jingxin.jingxinmusic.view.SpectrumView;
 
@@ -91,6 +92,8 @@ public class PlayerFragment extends BaseFloatFragment {
     private android.widget.PopupWindow effectPickerPopup; // 音效选择浮窗
     private android.widget.PopupWindow stylePickerPopup; // 播放风格选择浮窗（装扮键）
     private android.widget.PopupWindow lyricEffectPickerPopup; // 歌词动效选择浮窗（星空/流光/时计）
+    private com.jingxin.jingxinmusic.ui.PlaylistPopupUI.Panel activePanel; // 播放页当前弹窗句柄（歌单/顶栏五窗共用，供日夜换肤）
+    private android.widget.PopupWindow queuePopup; // 当前播放列表浮窗（下滑手势）
     private static final String KEY_LYRIC_EFFECT_MODE = "lyric_effect_mode"; // 0=星空 1=流光 2=时计
 
     // 低频能量包络（时计摆轮驱动；FFT 回调里累积，主线程读取）
@@ -1611,148 +1614,65 @@ public class PlayerFragment extends BaseFloatFragment {
         }
     }
 
-    /**
-     * 显示播放历史列表（自定义浮窗，随页面分辨率缩放）
-     */
+    /** 显示播放历史：公共弹窗规格（标题/等宽选项/内容自适应宽度/日夜换肤） */
     private void showHistoryDialog() {
         executor.execute(() -> {
             File historyDir = new File(requireContext().getExternalFilesDir(null), "history");
             List<HistoryManager.HistoryItem> history = HistoryManager.loadHistory(historyDir);
-
-            if (history.isEmpty()) {
-                uiHandler.post(() -> {
-                    new AlertDialog.Builder(requireContext())
-                            .setTitle("播放历史")
-                            .setMessage("暂无播放记录")
-                            .setPositiveButton("确定", null)
-                            .show();
-                });
-                return;
-            }
-
             uiHandler.post(() -> {
-                float density = getResources().getDisplayMetrics().density;
                 Context ctx = requireContext();
+                float sf = PlaylistPopupUI.scale(ctx);
+                int accent = PlaylistPopupUI.titleColor(isNightMode);
 
-                // 缩放系数：小屏手机保持原样(sf=1)，高分辨率车机按屏高等比放大（横竖屏自适应）
-                // 基准：16sp，竖屏锚点屏高×1.88%，横屏锚点屏高×3%（与频谱/歌词弹窗一致）
-                int viewH = getAvailableScreenHeight();
-                if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
-                float basePx = android.util.TypedValue.applyDimension(
-                        android.util.TypedValue.COMPLEX_UNIT_SP, 16, getResources().getDisplayMetrics());
-                boolean pickerLandscape = getLayoutWidth() > viewH * 1.2f;
-                float sf = Math.max(1f, viewH * (pickerLandscape ? 0.03f : 0.0188f) / basePx);
+                android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, "播放历史", sf, isNightMode, accent);
+                android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+                list.setOrientation(android.widget.LinearLayout.VERTICAL);
+                historyPopup = new android.widget.PopupWindow();
 
-                // 外层容器
-                android.widget.LinearLayout container = new android.widget.LinearLayout(ctx);
-                container.setOrientation(android.widget.LinearLayout.VERTICAL);
-                container.setPadding(
-                        (int)(12 * density * sf), (int)(12 * density * sf),
-                        (int)(12 * density * sf), (int)(12 * density * sf));
-                // 半透明深色背景
-                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-                float r = 16 * density * sf;
-                if (isLandscapeMode) {
-                    bg.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
-                } else {
-                    bg.setCornerRadius(r);
+                if (history.isEmpty()) {
+                    // 空态：同一套弹窗规格，禁用项提示 + 确定关闭
+                    list.addView(PlaylistPopupUI.item(ctx, "暂无播放记录", sf, isNightMode,
+                            PlaylistPopupUI.STATE_DISABLED, accent, null));
+                    list.addView(PlaylistPopupUI.item(ctx, "确定", sf, isNightMode,
+                            PlaylistPopupUI.STATE_NORMAL, accent, v -> historyPopup.dismiss()));
+                    activePanel = showPlayerListPanel(historyPopup, ctx, container, list, sf);
+                    return;
                 }
-                bg.setColor(Color.argb(102, 30, 30, 30));  // 透明度40%
-                container.setBackground(bg);
 
-                // 标题
-                android.widget.TextView title = new android.widget.TextView(ctx);
-                title.setText("播放历史");
-                title.setTextColor(ThemeColors.sparkColor(isNightMode));
-                title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
-                title.setGravity(android.view.Gravity.CENTER);
-                title.setPadding(0, 0, 0, (int)(10 * density * sf));
-                container.addView(title);
-
-                // 列表容器（ScrollView + LinearLayout）
-                android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
-                android.widget.LinearLayout listContainer = new android.widget.LinearLayout(ctx);
-                listContainer.setOrientation(android.widget.LinearLayout.VERTICAL);
-                scroll.addView(listContainer);
-                container.addView(scroll);
-
+                // 历史每项：单击播放该曲（播放队列=历史顺序）
                 for (int idx = 0; idx < history.size(); idx++) {
                     final HistoryManager.HistoryItem item = history.get(idx);
-                    android.widget.TextView itemView = new android.widget.TextView(ctx);
-                    itemView.setText(item.getDisplayName());
-                    itemView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13 * density * sf);
-                    itemView.setTextColor(0xFFDDDDDD);
-                    itemView.setSingleLine(true);
+                    android.widget.TextView itemView = PlaylistPopupUI.item(ctx, item.getDisplayName(),
+                            sf, isNightMode, PlaylistPopupUI.STATE_NORMAL, accent, v -> {
+                                historyPopup.dismiss();
+                                Song s = item.song;
+                                song = s;
+                                loadCover();
+                                fetchLyrics();
+
+                                if (bound && playerBinder != null) {
+                                    List<Song> historySongs = new ArrayList<>();
+                                    for (HistoryManager.HistoryItem h : history) {
+                                        historySongs.add(h.song);
+                                    }
+                                    playerBinder.setPlaylist(historySongs);
+                                    playerBinder.playSong(s, history.indexOf(item));
+                                    startSpectrumWithPermission();
+                                }
+                            });
                     itemView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    itemView.setPadding(
-                            (int)(12 * density * sf), (int)(10 * density * sf),
-                            (int)(12 * density * sf), (int)(10 * density * sf));
-
-                    android.graphics.drawable.GradientDrawable itemBg = new android.graphics.drawable.GradientDrawable();
-                    itemBg.setColor(Color.argb(30, 68, 68, 68));
-                    itemBg.setCornerRadius(8 * density * sf);
-                    itemView.setBackground(itemBg);
-                    android.widget.LinearLayout.LayoutParams itemLp = new android.widget.LinearLayout.LayoutParams(
-                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-                    itemLp.setMargins(0, (int)(3 * density * sf), 0, (int)(3 * density * sf));
-                    itemView.setLayoutParams(itemLp);
-
-                    itemView.setOnClickListener(v -> {
-                        if (historyPopup != null) historyPopup.dismiss();
-                        Song s = item.song;
-                        song = s;
-                        loadCover();
-                        fetchLyrics();
-
-                        if (bound && playerBinder != null) {
-                            List<Song> historySongs = new ArrayList<>();
-                            for (HistoryManager.HistoryItem h : history) {
-                                historySongs.add(h.song);
-                            }
-                            playerBinder.setPlaylist(historySongs);
-                            playerBinder.playSong(s, history.indexOf(item));
-                            startSpectrumWithPermission();
-                        }
-                    });
-
-                    listContainer.addView(itemView);
+                    list.addView(itemView);
                 }
 
-                // 清空历史按钮
-                android.widget.TextView clearBtn = new android.widget.TextView(ctx);
-                clearBtn.setText("清空历史");
-                clearBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 14 * density * sf);
-                clearBtn.setTextColor(ThemeColors.sparkColor(isNightMode));
-                clearBtn.setGravity(android.view.Gravity.CENTER);
-                clearBtn.setPadding(0, (int)(8 * density * sf), 0, 0);
-                clearBtn.setOnClickListener(v -> {
-                    if (historyPopup != null) historyPopup.dismiss();
-                    HistoryManager.clearHistory(historyDir);
-                });
-                container.addView(clearBtn);
+                // 清空历史：与选项同规格置底
+                list.addView(PlaylistPopupUI.item(ctx, "清空历史", sf, isNightMode,
+                        PlaylistPopupUI.STATE_NORMAL, accent, v -> {
+                            historyPopup.dismiss();
+                            HistoryManager.clearHistory(historyDir);
+                        }));
 
-                // 弹窗尺寸：竖屏宽度80%，横屏宽度65%（与歌词搜索一致）
-                int screenWidth = mRootView.getWidth();
-                float widthRatio = isLandscapeMode ? 0.65f : 0.8f;
-                int popupWidth = (int)(screenWidth * widthRatio);
-                int popupHeight = (int)(280 * density * sf);  // 高度固定比例兜底
-                if (popupHeight > viewH - (int)(100 * density * sf)) {
-                    popupHeight = viewH - (int)(100 * density * sf);
-                }
-
-                historyPopup = new android.widget.PopupWindow(container, popupWidth, popupHeight, true);
-                historyPopup.setOutsideTouchable(true);
-                if (Build.VERSION.SDK_INT <= 22) {
-                    // 5.1：background为null时不创建PopupViewContainer，点外部无法dismiss，设透明背景触发容器创建
-                    historyPopup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-                }
-                historyPopup.setElevation(8 * density * sf);
-                historyPopup.showAtLocation(mRootView,
-                        isLandscapeMode
-                                ? (android.view.Gravity.TOP | android.view.Gravity.START)
-                                : (android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL),
-                        0, (int)(60 * density * sf));
+                PlaylistPopupUI.equalize(list, PlaylistPopupUI.maxItemWidth(ctx, sf));
+                activePanel = showPlayerListPanel(historyPopup, ctx, container, list, sf);
             });
         });
     }
@@ -1785,6 +1705,8 @@ public class PlayerFragment extends BaseFloatFragment {
             @Override public void onSeekStop() { base.onSeekStop(); }
             @Override public boolean isControlsHidden() { return base.isControlsHidden(); }
             @Override public void onV2ControlsTouched() { base.onV2ControlsTouched(); }
+            @Override public void addToPlaylist() { base.addToPlaylist(); }
+            @Override public void showQueuePopup() { base.showQueuePopup(); }
             @Override public void playSongAtPosition(int queueIndex) { base.playSongAtPosition(queueIndex); }
             @Override public void openLyricEffectRemembered() { base.openLyricEffectRemembered(); }
             @Override public java.util.List<Song> getPlaylist() {
@@ -1851,6 +1773,8 @@ public class PlayerFragment extends BaseFloatFragment {
                     resetControlsHideTimer();
                 }
             }
+            @Override public void addToPlaylist() { PlayerFragment.this.showAddToPlaylistPopup(); }
+            @Override public void showQueuePopup() { PlayerFragment.this.showQueuePopup(); }
         };
     }
 
@@ -1881,6 +1805,17 @@ public class PlayerFragment extends BaseFloatFragment {
         return false;
     }
 
+    /** 顶栏弹窗统一出口：公共构件装配 + 贴左垂直居中 + 记录句柄供日夜换肤 */
+    private PlaylistPopupUI.Panel showPlayerListPanel(android.widget.PopupWindow popup, Context ctx,
+                                                      android.widget.LinearLayout container,
+                                                      android.widget.LinearLayout list, float sf) {
+        int viewH = getAvailableScreenHeight();
+        if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
+        activePanel = PlaylistPopupUI.showListPanel(ctx, mRootView, popup, container, list, sf,
+                isNightMode, (int) (viewH * 0.80f));
+        return activePanel;
+    }
+
     private void showStylePicker() {
         if (togglePopupClose(stylePickerPopup)) return;
 
@@ -1888,20 +1823,24 @@ public class PlayerFragment extends BaseFloatFragment {
         int raw = coverStyle - COVER_STYLE_CLASSIC_V2;
         if (raw < 0 || raw >= STYLE_V2_NAMES.length) raw = 0; // 旧风格异常态归位经典
         final int current = raw;
-        float sf = panelScaleFactor(STYLE_V2_NAMES.length);
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
 
-        android.widget.LinearLayout container = buildPanelContainer(ctx, "播放风格", sf);
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, "播放风格", sf, isNightMode, accent);
         android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
         for (int i = 0; i < STYLE_V2_NAMES.length; i++) {
             final int pick = i;
-            list.addView(buildPanelItem(ctx, STYLE_V2_NAMES[i], i == current, false, sf, v -> {
-                stylePickerPopup.dismiss();
-                if (pick != current) switchToCoverStyle(COVER_STYLE_CLASSIC_V2 + pick);
-            }));
+            list.addView(PlaylistPopupUI.item(ctx, STYLE_V2_NAMES[i], sf, isNightMode,
+                    i == current ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
+                    accent, v -> {
+                        stylePickerPopup.dismiss();
+                        if (pick != current) switchToCoverStyle(COVER_STYLE_CLASSIC_V2 + pick);
+                    }));
         }
+        PlaylistPopupUI.equalize(list);
         stylePickerPopup = new android.widget.PopupWindow();
-        showPanelPopup(stylePickerPopup, ctx, container, list, sf);
+        activePanel = showPlayerListPanel(stylePickerPopup, ctx, container, list, sf);
     }
 
     /** 切换到指定播放风格（风格弹窗收口：持久化 + 场景重排 + 频谱环类归位） */
@@ -1948,7 +1887,8 @@ public class PlayerFragment extends BaseFloatFragment {
         String[] names = com.jingxin.jingxinmusic.view.SpectrumView.STYLE_NAMES;
         int currentStyle = spectrumView.getCurrentStyle(); // 真值=prefs（实例构造即恢复）
         Context ctx = requireContext();
-        float sf = panelScaleFactor(names.length);
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
 
         // 展示顺序：渐变柱状置顶（主推样式），其余按常量原序；
         // 仅影响弹窗排列，样式常量值与 prefs 持久化语义不变（老存档不受影响）
@@ -1960,14 +1900,17 @@ public class PlayerFragment extends BaseFloatFragment {
             }
         }
 
-        android.widget.LinearLayout container = buildPanelContainer(ctx, "频谱选择", sf);
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, "频谱选择", sf, isNightMode, accent);
         android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
         for (int k = 0; k < displayOrder.length; k++) {
             final int style = displayOrder[k];
             // 沉浸模式下圆环类灰色不可选
             final boolean disabled = !currentScene.shouldShowSpectrumButton(style);
-            list.addView(buildPanelItem(ctx, names[style], style == currentStyle, disabled, sf, v -> {
+            list.addView(PlaylistPopupUI.item(ctx, names[style], sf, isNightMode,
+                    disabled ? PlaylistPopupUI.STATE_DISABLED
+                             : (style == currentStyle ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL),
+                    accent, v -> {
                 if (disabled) return;
                 boolean wasRing = spectrumView.isCoverOverlayMode();
                 spectrumView.setStyle(style); // setStyle 写 prefs 持久化（真值唯一来源）
@@ -1983,8 +1926,9 @@ public class PlayerFragment extends BaseFloatFragment {
                 spectrumPickerPopup.dismiss();
             }));
         }
+        PlaylistPopupUI.equalize(list);
         spectrumPickerPopup = new android.widget.PopupWindow();
-        showPanelPopup(spectrumPickerPopup, ctx, container, list, sf);
+        activePanel = showPlayerListPanel(spectrumPickerPopup, ctx, container, list, sf);
     }
 
     /**
@@ -1996,14 +1940,17 @@ public class PlayerFragment extends BaseFloatFragment {
         String[] names = com.jingxin.jingxinmusic.util.AudioEffectManager.PRESET_NAMES;
         Context ctx = requireContext();
         int currentPreset = SettingsFragment.getAudioEffectPreset(requireContext());
-        float sf = panelScaleFactor(names.length);
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
 
-        android.widget.LinearLayout container = buildPanelContainer(ctx, "音效选择", sf);
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, "音效选择", sf, isNightMode, accent);
         android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
         for (int i = 0; i < names.length; i++) {
             final int preset = i;
-            list.addView(buildPanelItem(ctx, names[i], i == currentPreset, false, sf, v -> {
+            list.addView(PlaylistPopupUI.item(ctx, names[i], sf, isNightMode,
+                    i == currentPreset ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
+                    accent, v -> {
                 if (preset == currentPreset) {
                     effectPickerPopup.dismiss();
                     return;
@@ -2023,8 +1970,9 @@ public class PlayerFragment extends BaseFloatFragment {
                 android.widget.Toast.makeText(ctx, names[preset], android.widget.Toast.LENGTH_SHORT).show();
             }));
         }
+        PlaylistPopupUI.equalize(list);
         effectPickerPopup = new android.widget.PopupWindow();
-        showPanelPopup(effectPickerPopup, ctx, container, list, sf);
+        activePanel = showPlayerListPanel(effectPickerPopup, ctx, container, list, sf);
     }
 
     /**
@@ -2077,14 +2025,17 @@ public class PlayerFragment extends BaseFloatFragment {
         int current = ctx.getSharedPreferences(SettingsFragment.PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_LYRIC_EFFECT_MODE, 0);
         if (current < 0 || current >= names.length) current = 0;
-        float sf = panelScaleFactor(names.length);
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
 
-        android.widget.LinearLayout container = buildPanelContainer(ctx, "歌词动效", sf);
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, "歌词动效", sf, isNightMode, accent);
         android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
         for (int i = 0; i < names.length; i++) {
             final int pick = i;
-            list.addView(buildPanelItem(ctx, names[i], i == current, false, sf, v -> {
+            list.addView(PlaylistPopupUI.item(ctx, names[i], sf, isNightMode,
+                    i == current ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
+                    accent, v -> {
                 lyricEffectPickerPopup.dismiss();
                 if (lyricEffectManager != null && !lyricEffectManager.isActive()) {
                     ctx.getSharedPreferences(SettingsFragment.PREFS_NAME, Context.MODE_PRIVATE)
@@ -2098,142 +2049,14 @@ public class PlayerFragment extends BaseFloatFragment {
                 }
             }));
         }
+        PlaylistPopupUI.equalize(list);
         lyricEffectPickerPopup = new android.widget.PopupWindow();
-        showPanelPopup(lyricEffectPickerPopup, ctx, container, list, sf);
+        activePanel = showPlayerListPanel(lyricEffectPickerPopup, ctx, container, list, sf);
     }
 
     /**
-     * 弹出歌词搜索浮窗：加载状态 → 候选列表 → 点击下载
+     * 弹出歌词搜索浮窗（公共弹窗规格：加载态 → 候选列表 → 点击下载；宽度随内容变化）
      */
-    private int titleBottomSpace(float scaledDensityPx) {
-        // 标题行高 + 标题底 padding + 容器上下 padding（列表区可用高扣除项）
-        return (int) ((18 * 1.6f + 12 + 20) * scaledDensityPx);
-    }
-
-    // ==================== 选择类弹窗公共模板（装扮/频谱/音效/动效四窗同构） ====================
-    // 视觉规格唯一事实源：容器 pad10/20%黑/左直角右圆角 r16、标题 18sp、item 16sp/140dp宽/
-    // 三态色（选中青色发光/禁用暗灰/普通灰底）/焦点态；超高屏 maxSf 收缩 + 列表区限高 80% 滚动。
-
-    /** 缩放系数：小屏保持 1，高分辨率车机按屏高等比放大（横竖屏锚点 0.03/0.0188，基准 16sp）；超高屏按内容高反算上限收缩 */
-    private float panelScaleFactor(int itemCount) {
-        float density = getResources().getDisplayMetrics().density;
-        int viewH = getAvailableScreenHeight();
-        if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
-        float basePx = android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_SP, 16, getResources().getDisplayMetrics());
-        boolean landscape = getLayoutWidth() > viewH * 1.2f;
-        float sf = Math.max(1f, viewH * (landscape ? 0.03f : 0.0188f) / basePx);
-        // 超高自适应收缩：单列弹窗总高与 sf 线性相关，按内容高系数反算上限，
-        // 保证弹窗完整显示（源自音效弹窗防御，横屏矮屏下底部选项不被裁掉）
-        float heightFactor = 20f /*容器上下padding*/ + 18f * 1.33f /*标题*/ + 12f /*标题底距*/
-                + itemCount * (16f * 1.33f + 28f /*条目上下padding*/ + 8f /*条目上下margin*/);
-        float maxSf = viewH * 0.85f / (heightFactor * density);
-        if (sf > maxSf) sf = maxSf;
-        return sf;
-    }
-
-    /** 标准面板容器：左直角右圆角 20% 黑、pad10、含标题（18sp 钉顶） */
-    private android.widget.LinearLayout buildPanelContainer(Context ctx, String titleText, float sf) {
-        float density = getResources().getDisplayMetrics().density;
-        android.widget.LinearLayout container = new android.widget.LinearLayout(ctx);
-        container.setOrientation(android.widget.LinearLayout.VERTICAL);
-        container.setPadding(
-                (int)(10 * density * sf), (int)(10 * density * sf),
-                (int)(10 * density * sf), (int)(10 * density * sf));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        float r = 16 * density * sf;
-        bg.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
-        bg.setColor(Color.argb(51, 30, 30, 30));
-        container.setBackground(bg);
-
-        android.widget.TextView title = new android.widget.TextView(ctx);
-        title.setText(titleText);
-        title.setTextColor(ThemeColors.sparkColor(isNightMode));
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 18 * density * sf);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setPadding(0, 0, 0, (int)(12 * density * sf));
-        container.addView(title);
-        return container;
-    }
-
-    /** 单列选项 item：140dp 定宽、焦点态、三态底色（disabled 优先于 selected） */
-    private android.widget.TextView buildPanelItem(Context ctx, String text, boolean selected,
-                                                   boolean disabled, float sf,
-                                                   View.OnClickListener onClick) {
-        float density = getResources().getDisplayMetrics().density;
-        android.widget.TextView item = new android.widget.TextView(ctx);
-        item.setText(text);
-        item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
-        item.setGravity(android.view.Gravity.CENTER);
-        item.setPadding(
-                (int)(20 * density * sf), (int)(14 * density * sf),
-                (int)(20 * density * sf), (int)(14 * density * sf));
-        item.setFocusable(true);
-        CompatUtil.setForegroundCompat(item, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
-        if (disabled) {
-            item.setTextColor(ThemeColors.SPECTRUM_POPUP_DISABLED_TEXT);
-            item.setBackgroundColor(Color.argb(153, 42, 42, 42));  // 透明度60%
-        } else if (selected) {
-            item.setTextColor(ThemeColors.SPECTRUM_POPUP_SELECTED_TEXT);
-            item.setBackgroundColor(Color.argb(153, 0, 230, 180));  // 透明度60%
-        } else {
-            item.setTextColor(ThemeColors.SPECTRUM_POPUP_NORMAL_TEXT);
-            item.setBackgroundColor(Color.argb(153, 68, 68, 68));  // 透明度60%
-        }
-        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
-                (int)(140 * density * sf), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins((int)(6 * density * sf), (int)(4 * density * sf),
-                (int)(6 * density * sf), (int)(4 * density * sf));
-        item.setLayoutParams(lp);
-        item.setOnClickListener(onClick);
-        return item;
-    }
-
-    /** 统一收尾：列表区装入限高 ScrollView（80% 屏高-标题，超出滚动）→ PopupWindow 左贴边垂直居中 */
-    private void showPanelPopup(android.widget.PopupWindow popup, Context ctx,
-                                android.widget.LinearLayout container,
-                                android.widget.LinearLayout list, float sf) {
-        float density = getResources().getDisplayMetrics().density;
-        int viewH = getAvailableScreenHeight();
-        if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
-
-        int maxListH = (int) (viewH * 0.80f);
-        android.widget.ScrollView scroller = new android.widget.ScrollView(ctx);
-        scroller.setFillViewport(false);
-        scroller.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
-        scroller.addView(list, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-        container.addView(scroller, new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
-        // 提前量列表内容高：超出上限则把 ScrollView 裁到余量（标题不滚，弹窗 80% 上限内整体居中）
-        list.measure(android.view.View.MeasureSpec.UNSPECIFIED, android.view.View.MeasureSpec.UNSPECIFIED);
-        int contentH = list.getMeasuredHeight();
-        int maxScrollH = maxListH - titleBottomSpace(density * sf);
-        if (contentH > maxScrollH) {
-            android.widget.LinearLayout.LayoutParams sLp =
-                    (android.widget.LinearLayout.LayoutParams) scroller.getLayoutParams();
-            sLp.height = maxScrollH;
-            scroller.setLayoutParams(sLp);
-        }
-
-        popup.setContentView(container);
-        popup.setWidth(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        popup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        popup.setFocusable(true);
-        popup.setOutsideTouchable(true);
-        if (Build.VERSION.SDK_INT <= 22) {
-            // 5.1：background为null时不创建PopupViewContainer，点外部无法dismiss，设透明背景触发容器创建
-            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        }
-        popup.setElevation(8 * density * sf);
-        if (mRootView != null) {
-            popup.showAtLocation(mRootView,
-                    android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
-        }
-    }
-
     private void showLyricSearchPopup() {
         if (togglePopupClose(lyricSearchPopup)) return;
         if (song == null) {
@@ -2243,42 +2066,15 @@ public class PlayerFragment extends BaseFloatFragment {
 
         float density = getResources().getDisplayMetrics().density;
         Context ctx = requireContext();
-
-        // 缩放系数：小屏手机保持原样(sf=1)，高分辨率车机按屏高等比放大（横竖屏自适应）
-        // 基准：16sp，竖屏锚点屏高×1.88%，横屏锚点屏高×3%（与 SettingsFragment/频谱弹窗一致）
         int viewH = getAvailableScreenHeight();
         if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
-        float basePx = android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_SP, 16, getResources().getDisplayMetrics());
-        boolean pickerLandscape = getLayoutWidth() > viewH * 1.2f;
-        float sf = Math.max(1f, viewH * (pickerLandscape ? 0.03f : 0.0188f) / basePx);
-
-        // 外层容器
-        android.widget.LinearLayout container = new android.widget.LinearLayout(ctx);
-        container.setOrientation(android.widget.LinearLayout.VERTICAL);
-        container.setPadding(
-                (int)(12 * density * sf), (int)(12 * density * sf),
-                (int)(12 * density * sf), (int)(12 * density * sf));
-        // 半透明深色背景，竖屏四角圆角，横屏左直角右圆角
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        float r = 16 * density * sf;
-        if (isLandscapeMode) {
-            bg.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
-        } else {
-            bg.setCornerRadius(r);
-        }
-        bg.setColor(Color.argb(102, 30, 30, 30));  // 透明度40%
-        container.setBackground(bg);
-
-        // 标题
-        android.widget.TextView title = new android.widget.TextView(ctx);
+        final int screenH = viewH;
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
         String cleanTitle = Song.cleanSongTitle(song.title, song.artist);
-        title.setText("搜索「" + (cleanTitle.length() > 12 ? cleanTitle.substring(0, 12) + "…" : cleanTitle) + "」歌词");
-        title.setTextColor(ThemeColors.sparkColor(isNightMode));
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setPadding(0, 0, 0, (int)(10 * density * sf));
-        container.addView(title);
+        String titleText = "搜索「" + (cleanTitle.length() > 12 ? cleanTitle.substring(0, 12) + "…" : cleanTitle) + "」歌词";
+
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, titleText, sf, isNightMode, accent);
 
         // 加载提示
         android.widget.ProgressBar loading = new android.widget.ProgressBar(ctx);
@@ -2287,9 +2083,9 @@ public class PlayerFragment extends BaseFloatFragment {
         loadingRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         android.widget.TextView loadingText = new android.widget.TextView(ctx);
         loadingText.setText("搜索中…");
-        loadingText.setTextColor(0xFFCCCCCC);
+        loadingText.setTextColor(PlaylistPopupUI.normalTextColor(isNightMode));
         loadingText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 14 * density * sf);
-        loadingText.setPadding((int)(8 * density * sf), 0, 0, 0);
+        loadingText.setPadding((int) (8 * density * sf), 0, 0, 0);
         loadingRow.addView(loading);
         loadingRow.addView(loadingText);
         android.widget.LinearLayout.LayoutParams loadingLp = new android.widget.LinearLayout.LayoutParams(
@@ -2299,52 +2095,48 @@ public class PlayerFragment extends BaseFloatFragment {
         loadingRow.setLayoutParams(loadingLp);
         container.addView(loadingRow);
 
-        // 候选列表容器（ScrollView + LinearLayout）
+        // 候选列表：ScrollView + 等宽圆角选项（异步填充）
         android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
+        scroll.setFillViewport(false);
+        scroll.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         android.widget.LinearLayout listContainer = new android.widget.LinearLayout(ctx);
         listContainer.setOrientation(android.widget.LinearLayout.VERTICAL);
-        scroll.addView(listContainer);
-        container.addView(scroll);
+        scroll.addView(listContainer, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        container.addView(scroll, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // 空结果提示（默认隐藏）
+        // 空结果提示
         android.widget.TextView emptyText = new android.widget.TextView(ctx);
         emptyText.setText("未找到歌词候选");
-        emptyText.setTextColor(0xFFCCCCCC);
+        emptyText.setTextColor(PlaylistPopupUI.normalTextColor(isNightMode));
         emptyText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 14 * density * sf);
         emptyText.setGravity(android.view.Gravity.CENTER);
-        emptyText.setPadding(0, (int)(16 * density * sf), 0, (int)(16 * density * sf));
+        emptyText.setPadding(0, (int) (16 * density * sf), 0, (int) (16 * density * sf));
         emptyText.setVisibility(android.view.View.GONE);
         container.addView(emptyText);
 
-        // 创建弹窗：竖屏宽度80%水平居中，横屏宽度65%左对齐
-        // 旧 song_title_bar/spectrum_view 节点已删；弹窗几何改屏高比例估算
-        int spectrumBottom = (int) (getAvailableScreenHeight() * 0.62f);
-        int popupTop = (int) (getAvailableScreenHeight() * 0.12f);
-        int popupHeight = spectrumBottom - popupTop;
-        if (popupHeight < (int)(200 * density * sf)) popupHeight = (int)(200 * density * sf);
-        int screenWidth = mRootView.getWidth();
-        float widthRatio = isLandscapeMode ? 0.65f : 0.8f;
-        int popupWidth = (int)(screenWidth * widthRatio);
-
-        lyricSearchPopup = new android.widget.PopupWindow(container,
-                popupWidth,
-                popupHeight,
-                true);
+        // 弹窗：与顶栏其余弹窗同规格（贴左垂直居中）；初始宽取标题，候选到达后随内容更新
+        lyricSearchPopup = new android.widget.PopupWindow();
+        lyricSearchPopup.setContentView(container);
+        lyricSearchPopup.setWidth(PlaylistPopupUI.panelWidth(ctx, container, null, sf));
+        lyricSearchPopup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        lyricSearchPopup.setFocusable(true);
         lyricSearchPopup.setOutsideTouchable(true);
         if (Build.VERSION.SDK_INT <= 22) {
-            // 5.1：background为null时不创建PopupViewContainer，点外部无法dismiss，设透明背景触发容器创建
             lyricSearchPopup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         }
         lyricSearchPopup.setElevation(8 * density * sf);
         lyricSearchPopup.showAtLocation(mRootView,
-                isLandscapeMode
-                        ? (android.view.Gravity.TOP | android.view.Gravity.START)
-                        : (android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL),
-                0, popupTop);
+                android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
+        activePanel = PlaylistPopupUI.panel(lyricSearchPopup, container, sf, density, isNightMode);
 
         // 异步搜索（传入当前歌曲时长用于排序，优先用ExoPlayer真实时长）
         final String searchTitle = cleanTitle;
-        final float scaleFactor = sf;   // 供异步线程中候选条目尺寸使用
+        final float scaleFactor = sf;
+        final int maxListW = PlaylistPopupUI.maxItemWidth(ctx, sf);
         long realDuration = 0;
         if (bound && playerBinder != null) {
             int dur = playerBinder.getDuration();
@@ -2358,15 +2150,12 @@ public class PlayerFragment extends BaseFloatFragment {
             uiHandler.post(() -> {
                 if (lyricSearchPopup == null || !lyricSearchPopup.isShowing()) return;
 
-                // 移除加载提示
                 container.removeView(loadingRow);
-
                 if (candidates.isEmpty()) {
                     emptyText.setVisibility(android.view.View.VISIBLE);
                     scroll.setVisibility(android.view.View.GONE);
                     return;
                 }
-
                 scroll.setVisibility(android.view.View.VISIBLE);
 
                 // 找到时长最接近的候选索引（已排序，第一项即最接近）
@@ -2385,83 +2174,152 @@ public class PlayerFragment extends BaseFloatFragment {
 
                 for (int idx = 0; idx < candidates.size(); idx++) {
                     final LyricFetcher.LyricCandidate cand = candidates.get(idx);
-                    android.widget.TextView item = new android.widget.TextView(ctx);
                     String displayName = cand.title;
                     if (cand.artist != null && !cand.artist.isEmpty()) {
                         displayName += " - " + cand.artist;
                     }
                     String sourceTag = "kugou".equals(cand.source) ? "酷狗" : "网易云";
-                    // 拼接时长
                     String durationStr = "";
                     if (cand.durationMs > 0) {
-                        int totalSec = (int)(cand.durationMs / 1000);
+                        int totalSec = (int) (cand.durationMs / 1000);
                         durationStr = String.format("%d:%02d", totalSec / 60, totalSec % 60);
                     }
-                    // 第一项且时长差<5秒，标记"最佳"
                     boolean isBestMatch = (idx == bestIdx && bestDiff < 5000);
                     String suffix = "  [" + sourceTag + "]";
                     if (!durationStr.isEmpty()) suffix += "  " + durationStr;
                     if (isBestMatch) suffix += "  ★";
-                    item.setText(displayName + suffix);
-                    item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13 * density * scaleFactor);
-                    item.setTextColor(isBestMatch ? ThemeColors.sparkColor(isNightMode) : 0xFFDDDDDD);
-                    item.setSingleLine(true);
-                    item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    item.setPadding(
-                            (int)(12 * density * scaleFactor), (int)(10 * density * scaleFactor),
-                            (int)(12 * density * scaleFactor), (int)(10 * density * scaleFactor));
 
-                    android.graphics.drawable.GradientDrawable itemBg = new android.graphics.drawable.GradientDrawable();
-                    if (isBestMatch) {
-                        itemBg.setColor(Color.argb(51, 0, 230, 180));  // 最佳匹配背景高亮
-                    } else {
-                        itemBg.setColor(Color.argb(30, 68, 68, 68));
-                    }
-                    itemBg.setCornerRadius(8 * density * scaleFactor);
-                    item.setBackground(itemBg);
-                    android.widget.LinearLayout.LayoutParams itemLp = new android.widget.LinearLayout.LayoutParams(
-                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-                    itemLp.setMargins(0, (int)(3 * density * scaleFactor), 0, (int)(3 * density * scaleFactor));
-                    item.setLayoutParams(itemLp);
+                    android.widget.TextView item = PlaylistPopupUI.item(ctx, displayName + suffix,
+                            scaleFactor, isNightMode,
+                            isBestMatch ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
+                            accent, v -> {
+                                lyricSearchPopup.dismiss();
+                                android.widget.Toast.makeText(requireContext(),
+                                        "下载歌词中…", android.widget.Toast.LENGTH_SHORT).show();
 
-                    item.setOnClickListener(v -> {
-                        lyricSearchPopup.dismiss();
-                        android.widget.Toast.makeText(requireContext(),
-                                "下载歌词中…", android.widget.Toast.LENGTH_SHORT).show();
-
-                        File lyricsDir = new File(requireContext().getExternalFilesDir(null), "lyrics");
-                        LyricFetcher.downloadLyricByCandidate(cand, lyricsDir, song.title,
-                            new LyricFetcher.LyricCallback() {
-                                @Override
-                                public void onLyricFetched(KrcParser.LyricData lyricData) {
-                                    uiHandler.post(() -> {
-                                        if (lyricData != null && lyricData.lines != null
-                                                && !lyricData.lines.isEmpty()) {
-                                            // Hub 歌词通道广播（歌词搜索下载成功路径）
-                                            stateHub.setLyricData(lyricData);
-                                            if (lyricView != null) {
-                                                lyricView.setLyricData(lyricData);
-                                            }
-                                            android.widget.Toast.makeText(requireContext(),
-                                                    "歌词已更新", android.widget.Toast.LENGTH_SHORT).show();
+                                File lyricsDir = new File(requireContext().getExternalFilesDir(null), "lyrics");
+                                LyricFetcher.downloadLyricByCandidate(cand, lyricsDir, song.title,
+                                    new LyricFetcher.LyricCallback() {
+                                        @Override
+                                        public void onLyricFetched(KrcParser.LyricData lyricData) {
+                                            uiHandler.post(() -> {
+                                                if (lyricData != null && lyricData.lines != null
+                                                        && !lyricData.lines.isEmpty()) {
+                                                    // Hub 歌词通道广播（歌词搜索下载成功路径）
+                                                    stateHub.setLyricData(lyricData);
+                                                    if (lyricView != null) {
+                                                        lyricView.setLyricData(lyricData);
+                                                    }
+                                                    android.widget.Toast.makeText(requireContext(),
+                                                            "歌词已更新", android.widget.Toast.LENGTH_SHORT).show();
+                                                }
+                                            });
                                         }
-                                    });
-                                }
-                                @Override
-                                public void onError(String errorMessage) {
-                                    uiHandler.post(() ->
-                                        android.widget.Toast.makeText(requireContext(),
-                                                "歌词下载失败: " + errorMessage,
-                                                android.widget.Toast.LENGTH_SHORT).show());
-                                }
-                            }, requireContext());
-                    });
-
+                                        @Override
+                                        public void onError(String errorMessage) {
+                                            uiHandler.post(() ->
+                                                android.widget.Toast.makeText(requireContext(),
+                                                        "歌词下载失败: " + errorMessage,
+                                                        android.widget.Toast.LENGTH_SHORT).show());
+                                        }
+                                    }, requireContext());
+                            });
+                    item.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     listContainer.addView(item);
                 }
+
+                // 宽度随内容变化：候选到达后重新量宽；超出限高则列表滚动
+                PlaylistPopupUI.equalize(listContainer, maxListW);
+                listContainer.measure(android.view.View.MeasureSpec.UNSPECIFIED,
+                        android.view.View.MeasureSpec.UNSPECIFIED);
+                int maxScrollH = (int) (screenH * 0.55f);
+                int listH = listContainer.getMeasuredHeight();
+                android.widget.LinearLayout.LayoutParams sLp =
+                        (android.widget.LinearLayout.LayoutParams) scroll.getLayoutParams();
+                sLp.height = listH > maxScrollH ? maxScrollH : android.widget.LinearLayout.LayoutParams.WRAP_CONTENT;
+                scroll.setLayoutParams(sLp);
+                int width = PlaylistPopupUI.panelWidth(ctx, container, listContainer, scaleFactor);
+                lyricSearchPopup.update(width, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
             });
         }, "LyricSearch").start();
+    }
+
+    /**
+     * 长按页面空白区域：添加到歌单（弹窗为公共构件，规格同首页歌单弹窗）
+     * 可交互控件（封面/按钮/歌词/进度条）仍优先自己的触控，不影响现有页面交互。
+     */
+    private void showAddToPlaylistPopup() {
+        if (song == null || song.title == null || song.title.isEmpty()) {
+            android.widget.Toast.makeText(requireContext(), "无歌曲信息",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (activePanel != null && activePanel.isShowing()) return;
+        activePanel = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showAdd(
+                requireContext(), mRootView, song, isNightMode,
+                () -> showCreatePlaylistDialog(song));
+    }
+
+    /** 「新建歌单并加入」：输入卡（创建后自动加入当前歌曲） */
+    private void showCreatePlaylistDialog(Song initialSong) {
+        activePanel = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showCreate(
+                requireContext(), mRootView, initialSong, isNightMode, null);
+    }
+
+    /** 页面下滑手势：当前播放列表弹窗（公共弹窗规格；电台队列不适用，仅普通队列） */
+    private void showQueuePopup() {
+        if (song == null || song.sourceType == Song.SOURCE_RADIO) return; // 电台不在范围
+        if (!bound || playerBinder == null) {
+            android.widget.Toast.makeText(requireContext(), "播放列表尚未就绪",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<Song> queue = playerBinder.getPlaylist();
+        if (queue == null || queue.isEmpty()) {
+            android.widget.Toast.makeText(requireContext(), "当前无播放列表",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hidePopupOnNewPanel();
+
+        Context ctx = requireContext();
+        float sf = PlaylistPopupUI.scale(ctx);
+        int accent = PlaylistPopupUI.titleColor(isNightMode);
+        String title = "当前播放 · " + queue.size() + " 首";
+        android.widget.LinearLayout container = PlaylistPopupUI.container(ctx, title, sf, isNightMode, accent);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+
+        final int currentIdx = playerBinder.getCurrentIndex();
+        queuePopup = new android.widget.PopupWindow();
+        for (int i = 0; i < queue.size(); i++) {
+            final Song s = queue.get(i);
+            final int idx = i;
+            String name = (s.artist != null && !s.artist.isEmpty() && !"<unknown>".equals(s.artist))
+                    ? s.artist + " - " + s.title : s.title;
+            android.widget.TextView it = PlaylistPopupUI.item(ctx, name, sf, isNightMode,
+                    i == currentIdx ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
+                    accent, v -> {
+                        queuePopup.dismiss();
+                        playSongAtPosition(idx);
+                    });
+            it.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            list.addView(it);
+        }
+
+        PlaylistPopupUI.equalize(list, PlaylistPopupUI.maxItemWidth(ctx, sf));
+
+        // 恢复统一规格：与顶栏各弹窗一致（贴左垂直居中、80% 屏高内滚动），不做整页等高
+        activePanel = showPlayerListPanel(queuePopup, ctx, container, list, sf);
+    }
+
+    /** 新面板打开前关闭既有顶栏/历史/队列弹窗（保持同一时刻仅一个弹窗） */
+    private void hidePopupOnNewPanel() {
+        android.widget.PopupWindow[] olds = {stylePickerPopup, spectrumPickerPopup, effectPickerPopup,
+                lyricEffectPickerPopup, lyricSearchPopup, historyPopup, queuePopup};
+        for (android.widget.PopupWindow pw : olds) {
+            if (pw != null && pw.isShowing()) pw.dismiss();
+        }
     }
 
     /**
@@ -2474,6 +2332,10 @@ public class PlayerFragment extends BaseFloatFragment {
     private void updateThemeUI() {
         // 同步日夜模式到 sceneHelper
         if (sceneHelper != null) sceneHelper.isNightMode = isNightMode;
+        // 歌单弹窗显示中：跟随日夜自动切换原地换肤
+        if (activePanel != null && activePanel.isShowing()) {
+            activePanel.refreshTheme(isNightMode);
+        }
     }
 
 
@@ -2574,6 +2436,10 @@ public class PlayerFragment extends BaseFloatFragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        if (activePanel != null) {
+            activePanel.dismiss();
+            activePanel = null;
+        }
         stopSpectrum();
         stopControlsHideTimer();
         uiHandler.removeCallbacks(progressRunnable);

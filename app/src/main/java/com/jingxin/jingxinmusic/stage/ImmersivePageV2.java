@@ -80,6 +80,13 @@ public class ImmersivePageV2 extends StagePage {
     private PlayerStateHub.LyricObserver lyricObserver;
 
     private boolean night, auroraSkin, playing, controlsHidden;
+
+    /** 页面长按（空白区/歌词/封面/隐藏态触摸层统一）：添加到歌单 */
+    private final View.OnLongClickListener pageLongPress = v -> {
+        if (actions != null) actions.addToPlaylist();
+        return true;
+    };
+
     private boolean hasCoverImage = false;
     private boolean spectrumHidden = false;
     private int coverColorsTop, coverColorsBottom;
@@ -107,6 +114,9 @@ public class ImmersivePageV2 extends StagePage {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         bindPortrait(inflater.getContext());
         bindLandscape(inflater.getContext());
+        // 页面长按=添加到歌单
+        portraitRoot.setOnLongClickListener(pageLongPress);
+        landscapeRoot.setOnLongClickListener(pageLongPress);
         installed = true;
     }
 
@@ -161,6 +171,7 @@ public class ImmersivePageV2 extends StagePage {
             @Override public void onNext() { if (actions != null) actions.playNext(); notifyActivity(); }
             @Override public void onPlayOrder() { if (actions != null) actions.togglePlayOrder(); notifyActivity(); }
             @Override public void onHistory() { if (actions != null) actions.showHistoryDialog(); notifyActivity(); }
+            @Override public void onHistoryLongPress() { if (actions != null) actions.showQueuePopup(); notifyActivity(); }
             @Override public void onFavorite() {
                 if (actions != null) { actions.toggleFavorite(); syncControlExtras(); notifyActivity(); }
             }
@@ -214,6 +225,12 @@ public class ImmersivePageV2 extends StagePage {
                 notifyActivity();
             }
         });
+
+        // 单击区域补长按（单击语义不变）：歌词切模式/封面转停/触摸层恢复控制区都可长按加歌单
+        ly.setOnLongClickListener(pageLongPress);
+        touchLayer.setOnLongClickListener(pageLongPress);
+        View coverView = land ? (View) coverL : (View) coverTop;
+        coverView.setOnLongClickListener(pageLongPress);
     }
 
     private PlayerStateHub hubRef() {

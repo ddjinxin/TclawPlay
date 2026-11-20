@@ -48,6 +48,13 @@ public class StandardPageBase extends StagePage {
 
     protected Actions actions;
 
+    /** 页面长按（空白区/歌词/封面/隐藏态触摸层统一）：添加到歌单 */
+    private final View.OnLongClickListener pageLongPress = v -> {
+        if (actions != null) actions.addToPlaylist();
+        return true;
+    };
+
+
     // ===== 双 XML 根与视图 =====
     protected View portraitRoot;   // 竖屏布局根（默认=stage_page_classic_v2.xml，子类覆写 providePortraitLayout 换自己的）
     protected View landscapeRoot;  // 横屏布局根（默认=stage_page_classic_v2_land.xml）
@@ -121,6 +128,11 @@ public class StandardPageBase extends StagePage {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         bindPortrait(inflater.getContext());
         bindLandscape(inflater.getContext());
+        // 页面长按=添加到歌单（空白区）；拼贴页覆写关闭
+        if (enablePageLongPress()) {
+            portraitRoot.setOnLongClickListener(pageLongPress);
+            landscapeRoot.setOnLongClickListener(pageLongPress);
+        }
         installed = true;
     }
 
@@ -129,6 +141,9 @@ public class StandardPageBase extends StagePage {
 
     /** 横屏布局资源：默认形态=经典骨架（子类覆写指向自己的独立 XML） */
     protected int provideLandscapeLayout() { return R.layout.stage_page_classic_v2_land; }
+
+    /** 整页长按添加到歌单开关（拼贴页覆写关闭） */
+    protected boolean enablePageLongPress() { return true; }
 
     private void bindPortrait(android.content.Context ctx) {
         aurora = portraitRoot.findViewById(R.id.v2_aurora);
@@ -192,6 +207,7 @@ public class StandardPageBase extends StagePage {
             @Override public void onNext() { if (actions != null) actions.playNext(); notifyControlsActivity(); }
             @Override public void onPlayOrder() { if (actions != null) actions.togglePlayOrder(); notifyControlsActivity(); }
             @Override public void onHistory() { if (actions != null) actions.showHistoryDialog(); notifyControlsActivity(); }
+            @Override public void onHistoryLongPress() { if (actions != null) actions.showQueuePopup(); notifyControlsActivity(); }
             @Override public void onFavorite() {
                 if (actions != null) {
                     actions.toggleFavorite();
@@ -249,6 +265,14 @@ public class StandardPageBase extends StagePage {
                 notifyControlsActivity();
             }
         });
+
+        // 单击区域补长按（单击语义不变）：歌词切模式/封面转停/触摸层恢复控制区都可长按加歌单
+        if (enablePageLongPress()) {
+            ly.setOnLongClickListener(pageLongPress);
+            touchLayer.setOnLongClickListener(pageLongPress);
+            View coverView = land ? coverL : cover;
+            coverView.setOnLongClickListener(pageLongPress);
+        }
     }
 
     protected PlayerStateHub hubRef() {

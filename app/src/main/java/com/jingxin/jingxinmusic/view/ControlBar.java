@@ -27,6 +27,8 @@ public class ControlBar extends LinearLayout {
         void onNext();
         void onPlayOrder();
         void onHistory();
+        /** 历史键长按：弹出当前播放列表（默认空实现，旧实现不必补） */
+        default void onHistoryLongPress() {}
         void onFavorite();
         void onDownload();
     }
@@ -224,6 +226,10 @@ public class ControlBar extends LinearLayout {
         btnNext.setOnClickListener(v -> { if (listener != null) listener.onNext(); });
         btnPlayOrder.setOnClickListener(v -> { if (listener != null) listener.onPlayOrder(); });
         btnHistory.setOnClickListener(v -> { if (listener != null) listener.onHistory(); });
+        btnHistory.setOnLongClickListener(v -> {
+            if (listener != null) listener.onHistoryLongPress();
+            return true; // 消费长按，不触发单击
+        });
         btnFavorite.setOnClickListener(v -> { if (listener != null) listener.onFavorite(); });
         btnDownload.setOnClickListener(v -> { if (listener != null) listener.onDownload(); });
     }

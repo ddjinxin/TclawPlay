@@ -3,9 +3,7 @@ package com.jingxin.jingxinmusic.view;
 import android.content.Context;
 import android.graphics.Outline;
 import android.util.AttributeSet;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -28,7 +26,7 @@ import java.util.concurrent.ExecutorService;
  * - 左一/右一 scale=0.85，被中间遮挡
  * - 左二/右二 scale=0.7，被左一/右一遮挡
  * - Z轴层级：左二/右二(底) → 左一/右一 → 中间(顶)
- * - 滑动/点击切歌：瞬间切换，无过渡动画
+ * - 单击切歌：瞬间切换，无过渡动画（左右拖动手势已移除；长按交由页面添加到歌单）
  */
 public class CoverCarouselView extends FrameLayout {
 
@@ -59,13 +57,6 @@ public class CoverCarouselView extends FrameLayout {
     }
     private OnSongChangeListener onSongChangeListener;
 
-    // ===== 触摸事件：滑动手势 =====
-
-    private float touchDownX;
-    private float touchDownY;
-    private boolean isDragging;
-    private int touchSlop;
-
     public CoverCarouselView(@NonNull Context context) {
         super(context);
         init(context);
@@ -83,7 +74,6 @@ public class CoverCarouselView extends FrameLayout {
 
     private void init(Context context) {
         density = context.getResources().getDisplayMetrics().density;
-        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClipChildren(false);
         setClipToPadding(false);
 
@@ -117,61 +107,11 @@ public class CoverCarouselView extends FrameLayout {
                     onSongChangeListener.onSongChange(delta);
                 }
             });
+            // 卡片单击=切歌（不变）；长按上交到轮播容器（页面挂添加到歌单）
+            iv.setOnLongClickListener(v -> performLongClick());
             cards[idx] = iv;
             addView(iv);
         }
-    }
-
-    @Override
-    public boolean onInterceptTouchEvent(MotionEvent ev) {
-        switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                touchDownX = ev.getX();
-                touchDownY = ev.getY();
-                isDragging = false;
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (!isDragging) {
-                    float dx = Math.abs(ev.getX() - touchDownX);
-                    float dy = Math.abs(ev.getY() - touchDownY);
-                    if (dx > touchSlop && dx > dy) {
-                        isDragging = true;
-                    }
-                }
-                break;
-        }
-        return isDragging;
-    }
-
-    @Override
-    public boolean onTouchEvent(MotionEvent ev) {
-        switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                touchDownX = ev.getX();
-                touchDownY = ev.getY();
-                isDragging = false;
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                if (!isDragging) {
-                    float dx = Math.abs(ev.getX() - touchDownX);
-                    float dy = Math.abs(ev.getY() - touchDownY);
-                    if (dx > touchSlop && dx > dy) {
-                        isDragging = true;
-                    }
-                }
-                return true;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (isDragging && onSongChangeListener != null) {
-                    float dx = ev.getX() - touchDownX;
-                    if (Math.abs(dx) > touchSlop) {
-                        onSongChangeListener.onSongChange(dx < 0 ? 1 : -1);
-                    }
-                }
-                isDragging = false;
-                return true;
-        }
-        return super.onTouchEvent(ev);
     }
 
     private float getBaseAlpha(int index) {

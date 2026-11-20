@@ -138,6 +138,10 @@ CollageWallView.OnExpandedCoverTapListener coverTap = () -> {
     @Override
     protected int provideLandscapeLayout() { return R.layout.stage_page_collage_v2_land; }
 
+    /** 拼贴墙区域交互自成一套：不挂整页长按 */
+    @Override
+    protected boolean enablePageLongPress() { return false; }
+
     @Override
     public void enter() {
         super.enter();

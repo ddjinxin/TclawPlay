@@ -87,6 +87,11 @@ public class CarouselPageV2 extends StandardPageBase {
         v.setOnSongChangeListener(delta -> {
             if (carouselActions != null) carouselActions.playSongAt(delta);
         });
+        // 长按卡片区：添加到歌单（拖拽切歌/单击切歌语义不变）
+        v.setOnLongClickListener(v2 -> {
+            if (carouselActions != null) carouselActions.addToPlaylist();
+            return true;
+        });
     }
 
     @Override
