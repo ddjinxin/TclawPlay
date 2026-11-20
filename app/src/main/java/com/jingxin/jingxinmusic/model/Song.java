@@ -65,6 +65,27 @@ public class Song {
     }
 
     /**
+     * 稳定主键：按音源分派，用于歌单/收藏的判等与去重
+     * LOCAL: contentUri（缺省退 filePath）；WEBDAV: filePath；BILI: bvid#cid；RADIO: radio://uuid
+     * 同名不同源、同BV不同分P、同名不同路径均能正确区分
+     */
+    public String songKey() {
+        switch (sourceType) {
+            case SOURCE_LOCAL:
+                if (contentUri != null && !contentUri.isEmpty()) return "l:" + contentUri;
+                return "l:" + (filePath != null ? filePath : "");
+            case SOURCE_WEBDAV:
+                return "w:" + (filePath != null ? filePath : "");
+            case SOURCE_BILI:
+                return "b:" + (bvid != null ? bvid : "") + "#" + cid;
+            case SOURCE_RADIO:
+                return "r:" + (filePath != null ? filePath : "");
+            default:
+                return "x:" + (title != null ? title : "") + "|" + (artist != null ? artist : "");
+        }
+    }
+
+    /**
      * 生成统一的缓存文件名（歌名 - 歌手名）
      * 和歌词文件命名规则一致，去掉文件系统不允许的字符
      */

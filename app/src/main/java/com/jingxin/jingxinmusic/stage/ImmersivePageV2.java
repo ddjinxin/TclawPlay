@@ -200,6 +200,13 @@ public class ImmersivePageV2 extends StagePage {
             applyLyricModeConverge(land);
         });
 
+        // 进度条：拖动回调转发宿主（沉浸页漏接 setListener 曾致进度条拖不动，只订阅了显示）
+        pp.setListener(new ProgressPanel.Listener() {
+            @Override public void onSeekStart() { if (actions != null) actions.onSeekStart(); }
+            @Override public void onSeekTo(int positionMs) { if (actions != null) actions.onSeekTo(positionMs); }
+            @Override public void onSeekStop() { if (actions != null) actions.onSeekStop(); }
+        });
+
         // 精简模式触摸层：点击恢复
         touchLayer.setOnClickListener(v -> {
             if (controlsHidden) {

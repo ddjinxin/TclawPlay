@@ -34,7 +34,51 @@ public class BrowseItem {
     public int biliPageCount;      // 分P数量
     public long biliDuration;      // 视频总时长（秒）
 
+    // 歌单卡片字段（歌单 Tab 专用，source == SOURCE_PLAYLIST）
+    public long playlistId;        // Playlist.ID_FAVORITE 表内置收藏歌单
+    public int playlistSongCount;  // 曲目数
+    /** 歌单内容类型： RADIO=电台歌单（空时卡片用电台图标），其他=音乐歌单（空时用默认耳机图标） */
+    public boolean playlistIsRadio;
+
+    /** 歌单卡片专属 source（与四音源值不冲突） */
+    public static final int SOURCE_PLAYLIST = -1;
+
+    /** 新建歌单卡片的特殊 playlistId（path 为 playlist://new） */
+    public static final long PLAYLIST_ID_NEW = -100L;
+
     public BrowseItem() {}
+
+    /**
+     * 创建歌单卡片项（歌单Tab列表层）
+     * @param name 歌单名（"我的收藏" / 自建名 / "新建歌单"）
+     * @param playlistId Playlist.ID_FAVORITE、自建歌单 id，或 PLAYLIST_ID_NEW
+     * @param songCount 曲目数
+     */
+    public static BrowseItem playlistCard(String name, long playlistId, int songCount) {
+        BrowseItem item = new BrowseItem();
+        item.name = name;
+        item.path = "playlist://" + playlistId;
+        item.url = item.path;
+        item.isDirectory = true;
+        item.source = SOURCE_PLAYLIST;
+        item.playlistId = playlistId;
+        item.playlistSongCount = songCount;
+        return item;
+    }
+
+    /**
+     * 创建带有完整 Song 的 WebDAV 曲目项（歌单详情层用，四源字段齐全可直接播放）
+     */
+    public static BrowseItem webdavSongFull(Song song) {
+        BrowseItem item = new BrowseItem();
+        item.name = song.title;
+        item.path = song.filePath;
+        item.url = song.contentUri != null ? song.contentUri : song.filePath;
+        item.isDirectory = false;
+        item.source = Song.SOURCE_WEBDAV;
+        item.song = song;
+        return item;
+    }
 
     /**
      * 创建目录项

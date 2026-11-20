@@ -93,6 +93,17 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         this.listener = listener;
     }
 
+    /** 长按监听（歌单卡片重命名/删除、曲目上移/下移/移出用）长按未处理时返回 false 交给系统 */
+    public interface OnItemLongClickListener {
+        boolean onItemLongClick(BrowseItem item, int position);
+    }
+
+    private OnItemLongClickListener longListener;
+
+    public void setOnItemLongClickListener(OnItemLongClickListener listener) {
+        this.longListener = listener;
+    }
+
     public void setItems(List<BrowseItem> items) {
         this.items = items != null ? items : new ArrayList<>();
         notifyDataSetChanged();
@@ -165,8 +176,15 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             holder.ivCover.setVisibility(View.GONE);
             holder.ivFolderCover.setVisibility(View.VISIBLE);
             holder.ivFolderCover.setNightMode(isNightMode);
-            // 电台分类卡：中心图标用 radio 图标（本地文件夹保持耳机）
-            holder.ivFolderCover.setRadioStyle(item.source == Song.SOURCE_RADIO);
+            // 中心图标分派：新建歌单卡=加号；电台分类卡/电台歌单卡（空）=radio；其余=耳机
+            if (item.source == BrowseItem.SOURCE_PLAYLIST
+                    && item.playlistId == BrowseItem.PLAYLIST_ID_NEW) {
+                holder.ivFolderCover.setNewPlaylistStyle(true);
+            } else {
+                holder.ivFolderCover.setNewPlaylistStyle(false);
+                holder.ivFolderCover.setRadioStyle(item.source == Song.SOURCE_RADIO
+                        || (item.source == BrowseItem.SOURCE_PLAYLIST && item.playlistIsRadio));
+            }
             // 计算当前文件夹在列表中是第几个文件夹，用于6色循环
             int folderCount = 0;
             for (int i = 0; i < position; i++) {
@@ -174,16 +192,24 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             }
             int[] colors = com.jingxin.jingxinmusic.util.ThemeColors.folderGradientColors(folderCount, isNightMode);
             holder.ivFolderCover.setGradientColors(colors[0], colors[1]);
-            // 穿透文件夹查找第一首歌的封面
+            // 穿透文件夹查找第一首歌的封面；歌单卡改为取歌单内第一首歌的封面
             holder.ivFolderCover.setCoverBitmap(null); // 先清空
             coverExecutor.execute(() -> {
-                Bitmap cover = findFirstCoverInDirectory(item);
+                Bitmap cover = item.source == BrowseItem.SOURCE_PLAYLIST
+                        ? findPlaylistFirstSongCover(item.song)
+                        : findFirstCoverInDirectory(item);
                 if (cover != null) {
                     uiHandler.post(() -> {
                         if (holder.getAdapterPosition() == position) {
                             holder.ivFolderCover.setCoverBitmap(cover);
                         }
                     });
+                    return;
+                }
+                // 歌单卡兜底：本地链路全 miss（首次进入缓存未填充）→ 在线搜索
+                // （同歌曲卡 loadCover 第3步链路；命中后进内存+磁盘缓存，下次直接命中）
+                if (item.source == BrowseItem.SOURCE_PLAYLIST) {
+                    fetchPlaylistCoverOnline(holder, position, item.song);
                 }
             });
         } else {
@@ -203,6 +229,14 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             if (listener != null) {
                 listener.onItemClick(item, holder.getAdapterPosition());
             }
+        });
+
+        // 长按
+        holder.itemView.setOnLongClickListener(v -> {
+            if (longListener != null) {
+                return longListener.onItemLongClick(item, holder.getAdapterPosition());
+            }
+            return false;
         });
     }
 
@@ -431,6 +465,113 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         holder.ivCover.setColorFilter(0);
         holder.ivCover.setBackground(null);
         holder.ivFolderCover.setCoverBitmap(null);
+    }
+
+    /**
+     * 歌单卡封面：歌单内第一首歌的封面
+     * 链路：进程缓存→本地封面缓存（磁盘解码）→内嵌/albumArt→coverUrl 网络直载，
+     * 全部未命中保持渐变目录卡。
+     * 注意：coverCache 位图被歌曲卡共享，严禁交给 BitmapUtil.scaleToMaxSize
+     * （其会回收源图，曾致共享位图被回收后二次访问崩溃），缓存路径只走副本缩放。
+     */
+    private Bitmap findPlaylistFirstSongCover(Song song) {
+        if (song == null || song.title == null || song.title.isEmpty()) return null;
+        try {
+            Bitmap cached = coverCache.get(song.title);
+            if (cached != null) {
+                if (!cached.isRecycled()) return safeScaleCopy(cached, 300);
+                coverCache.remove(song.title); // 污染条目清除
+            }
+            Bitmap disk = CoverLoader.findCachedCoverByName(context, song.title);
+            if (disk != null) return disk;
+            if (SettingsFragment.isLocalCoverPriority(context)
+                    && song.filePath != null && new File(song.filePath).exists()) {
+                Bitmap emb = CoverFetcher.extractEmbeddedCover(song.filePath, 200, 200);
+                if (emb != null) return emb;
+            }
+            if (song.albumArt != null && !song.albumArt.isEmpty()) {
+                try {
+                    Bitmap art = BitmapUtil.scaleToMaxSize(
+                            BitmapFactory.decodeStream(
+                                    context.getContentResolver().openInputStream(
+                                            android.net.Uri.parse(song.albumArt))), 300);
+                    if (art != null) return art;
+                } catch (Exception ignored) {
+                }
+            }
+            // B站视频封面/电台favicon
+            if (song.coverUrl != null && !song.coverUrl.isEmpty()) {
+                Bitmap net = com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(song.coverUrl);
+                return safeScaleCopy(net, 300);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 歌单卡在线封面兜底：清洗歌名+歌手搜索（与歌曲卡统一链路），命中后存磁盘+内存缓存
+     * 并刷卡片；去重用 loadingCovers 防多卡同发。
+     */
+    private void fetchPlaylistCoverOnline(ViewHolder holder, int position, Song song) {
+        if (context == null || song == null || song.title == null || song.title.isEmpty()) return;
+        final String coverKey = song.title;
+        synchronized (loadingCovers) {
+            if (loadingCovers.contains(coverKey)) return;
+            loadingCovers.add(coverKey);
+        }
+        String onlineArtist = song.artist != null && !"<unknown>".equals(song.artist)
+                ? song.artist : "";
+        String searchTitle = Song.cleanSongTitle(song.title, onlineArtist);
+        CoverFetcher.fetchCover(searchTitle, onlineArtist, new CoverFetcher.CoverCallback() {
+            @Override
+            public void onCoverFetched(Bitmap coverBitmap) {
+                try {
+                    File coverDir = CoverLoader.getCoverDir(context);
+                    if (coverDir != null) {
+                        coverDir.mkdirs();
+                        String coverName = Song.toFileName(song.title, onlineArtist) + ".jpg";
+                        File coverFile = new File(coverDir, coverName);
+                        if (!coverFile.exists()) {
+                            java.io.FileOutputStream fos = new java.io.FileOutputStream(coverFile);
+                            coverBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+                        }
+                    }
+                } catch (Exception e) {
+                }
+                synchronized (loadingCovers) { loadingCovers.remove(coverKey); }
+                coverCache.put(coverKey, coverBitmap);
+                uiHandler.post(() -> {
+                    if (holder.getAdapterPosition() == position) {
+                        holder.ivFolderCover.setCoverBitmap(coverBitmap);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                synchronized (loadingCovers) { loadingCovers.remove(coverKey); }
+            }
+        });
+    }
+
+    /**
+     * 安全缩放：只造副本不回收源图（区别于 scaleToMaxSize 的回收源图行为），
+     * 用于共享位图（coverCache）与来路不明的位图；超限才缩，未超限原样返回
+     */
+    private static Bitmap safeScaleCopy(Bitmap src, int maxPx) {
+        if (src == null || src.isRecycled()) return null;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= maxPx && h <= maxPx) return src;
+        float scale = Math.min((float) maxPx / w, (float) maxPx / h);
+        try {
+            return Bitmap.createScaledBitmap(src, Math.max(1, (int) (w * scale)),
+                    Math.max(1, (int) (h * scale)), true);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

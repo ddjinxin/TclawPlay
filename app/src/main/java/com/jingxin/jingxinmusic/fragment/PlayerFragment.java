@@ -393,7 +393,7 @@ public class PlayerFragment extends BaseFloatFragment {
                                 playerBinder.setPlaylist(allSongs);
                                 playSong();
                             }
-                         } else if ("webdav".equals(playlistMode) || "bili".equals(playlistMode) || "radio".equals(playlistMode) || (getArguments() != null && getArguments().getBoolean("from_webdav", false))) {
+                         } else if ("webdav".equals(playlistMode) || "bili".equals(playlistMode) || "radio".equals(playlistMode) || "playlist".equals(playlistMode) || (getArguments() != null && getArguments().getBoolean("from_webdav", false))) {
                             // WebDAV/B站/电台模式：从SharedPreferences恢复播放列表
                             List<Song> savedSongs = loadWebDavPlaylist();
                             if (!savedSongs.isEmpty()) {
@@ -1138,14 +1138,14 @@ public class PlayerFragment extends BaseFloatFragment {
             // 电台：专属收藏夹 + 历史遗留误存的歌曲收藏夹都算已收藏（取消时双清）
             isFavorite = FavoriteManager.isFavorite(
                             com.jingxin.jingxinmusic.util.RadioFavoriteManager.getRadioFavDir(requireContext()),
-                            song.title, song.artist)
+                            song)
                     || FavoriteManager.isFavorite(
                             com.jingxin.jingxinmusic.util.FavoriteManager.getFavoriteDir(requireContext()),
-                            song.title, song.artist);
+                            song);
         } else {
             isFavorite = FavoriteManager.isFavorite(
                     com.jingxin.jingxinmusic.util.FavoriteManager.getFavoriteDir(requireContext()),
-                    song.title, song.artist);
+                    song);
         }
         notifyActivePageControlExtras();
     }
@@ -2501,8 +2501,8 @@ public class PlayerFragment extends BaseFloatFragment {
             // 清旧 B站/WebDAV 标记：恢复分派 from_webdav 优先级高，
             // 残留会把 folder 劫持到 B 站队列（上次播放记忆错乱的实锤根因）
             editor.remove("from_webdav");
-        } else if ("webdav".equals(playlistMode) || "bili".equals(playlistMode) || "radio".equals(playlistMode)) {
-            // WebDAV/B站/电台模式：保存标记，播放列表已在webdav_playlist SharedPreferences中
+        } else if ("webdav".equals(playlistMode) || "bili".equals(playlistMode) || "radio".equals(playlistMode) || "playlist".equals(playlistMode)) {
+            // WebDAV/B站/电台/歌单模式：保存标记，播放列表已在webdav_playlist SharedPreferences中
             editor.putBoolean("from_webdav", true);
         } else {
             // 其他模式清除旧数据

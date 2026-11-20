@@ -155,8 +155,19 @@ public class MainFragment extends BaseFloatFragment {
     private String biliCurrentUrl = null;
     private String cloudCurrentUrl = null;
 
-    // Current tab: 0=local, 1=cloud, 2=bili, 3=favorite
+    // Current tab: 0=local, 1=cloud, 2=bili, 3=playlist(含收藏), 4=radio
     private int currentTab = 0;
+
+    // 歌单Tab层级状态：PLAYLIST_LAYER_LIST=列表层；否则为已打开歌单 id（Playlist.ID_FAVORITE 或自建id）
+    private static final long PLAYLIST_LAYER_LIST = -2L;
+    private long currentPlaylistId = PLAYLIST_LAYER_LIST;
+    private String currentPlaylistName = null;
+    private List<com.jingxin.jingxinmusic.model.Playlist> playlistCache = null;
+
+    // 歌单栏（详情层：返回 + 歌单名）
+    private View playlistBar;
+    private View btnPlaylistBack;
+    private TextView tvPlaylistTitle;
 
     private boolean returningFromPlayer = false;
     /** onCreateView 已执行过（popBackStack 返回时实例保留，应恢复离开时的 tab 而非读 last_played） */
@@ -260,6 +271,7 @@ public class MainFragment extends BaseFloatFragment {
                 if (amapNight != isNightMode) {
                     isNightMode = amapNight;
                     updateThemeUI();
+                    refreshPlaylistPanelTheme();
                 }
             }
         }
@@ -420,6 +432,16 @@ public class MainFragment extends BaseFloatFragment {
 
         browseArea = view.findViewById(R.id.browse_area);
         favoriteArea = view.findViewById(R.id.favorite_area);
+        playlistBar = view.findViewById(R.id.playlist_bar);
+        btnPlaylistBack = view.findViewById(R.id.btn_playlist_back);
+        tvPlaylistTitle = view.findViewById(R.id.tv_playlist_title);
+        btnPlaylistBack.setOnClickListener(v -> {
+            if (currentTab == 3 && currentPlaylistId != PLAYLIST_LAYER_LIST) {
+                loadPlaylistList();
+            }
+        });
+
+        // 歌单栏跟随日夜主题（与 pathBar 文字颜色一致）
         pathBar = view.findViewById(R.id.path_bar);
         btnNavigateBack = view.findViewById(R.id.btn_navigate_back);
         tvBrowsePath = view.findViewById(R.id.tv_browse_path);
@@ -509,12 +531,23 @@ public class MainFragment extends BaseFloatFragment {
                     navigateCloudTo(item.url);
                 } else if (currentTab == 2) {
                     navigateBiliTo(item.url);
+                } else if (currentTab == 3 && item.source == com.jingxin.jingxinmusic.model.BrowseItem.SOURCE_PLAYLIST) {
+                    onPlaylistCardClick(item);
                 } else if (currentTab == 4 && item.path != null && item.path.startsWith("radio://tag/")) {
                     navigateRadioTo(item.name);
                 }
             } else {
                 playFromBrowse(item);
             }
+        });
+
+        // 长按：歌单Tab管理（重命名/删除、上移/下移/移出）；
+        // 其余Tab具体歌曲卡→「添加到歌单」（WebDAV 现场构造，同播放链路）
+        browseAdapter.setOnItemLongClickListener((item, position) -> {
+            if (currentTab == 3) {
+                return onPlaylistLongClick(item);
+            }
+            return onSongCardLongClick(item);
         });
 
         // 监听窗口尺寸变化
@@ -583,6 +616,10 @@ public class MainFragment extends BaseFloatFragment {
                 navigateCloudBack();
             } else if (currentTab == 2) {
                 navigateBiliBack();
+            } else if (currentTab == 3) {
+                if (currentPlaylistId != PLAYLIST_LAYER_LIST) {
+                    loadPlaylistList();
+                }
             } else if (currentTab == 4) {
                 navigateRadioBack();
             }
@@ -615,7 +652,7 @@ public class MainFragment extends BaseFloatFragment {
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (currentTab == 3) {
-                    filterFavoriteBrowseItems(s.toString());
+                    filterPlaylistItems(s.toString());
                 } else {
                     songAdapter.filter(s.toString());
                 }
@@ -645,6 +682,7 @@ public class MainFragment extends BaseFloatFragment {
                 if ("bili".equals(savedMode)) initialTab = 2;
                 else if ("webdav".equals(savedMode)) initialTab = 1;
                 else if ("radio".equals(savedMode)) initialTab = 4;
+                else if ("favorites".equals(savedMode) || "playlist".equals(savedMode)) initialTab = 3;
             }
         }
         viewCreatedOnce = true;
@@ -760,6 +798,7 @@ public class MainFragment extends BaseFloatFragment {
         if (savedNight != isNightMode) {
             isNightMode = savedNight;
             updateThemeUI();
+            refreshPlaylistPanelTheme();
         }
 
         // 窗口状态可能已变（旋转/进出悬浮）：重算顶部避让
@@ -909,6 +948,18 @@ public class MainFragment extends BaseFloatFragment {
 
     // ==================== Tab 切换 ====================
 
+    /** Tab 选中色（三态：动态主色查表/动态无主色/静态主题），弹窗标题色复用同算法保持一致 */
+    private int tabActiveColor() {
+        boolean useDynamic = dynamicBgEnabled;
+        if (useDynamic && ThemeColors.getRawDominantColor() != -1) {
+            return com.jingxin.jingxinmusic.util.MagicColor.mapColor(
+                    ThemeColors.getRawDominantColor(), isNightMode);
+        } else if (useDynamic) {
+            return isNightMode ? 0xFFFFFFFF : 0xFF222222;
+        }
+        return isNightMode ? ThemeColors.nightTabActive() : ThemeColors.dayTabActive();
+    }
+
     private void updateTabUI() {
         int mode = currentTab;
         boolean useDynamic = dynamicBgEnabled;
@@ -1009,34 +1060,15 @@ public class MainFragment extends BaseFloatFragment {
             rvList.setLayoutManager(new GridLayoutManager(requireContext(), spanCount));
             rvList.setAdapter(browseAdapter);
             refreshFavorites();
-            loadFavoriteBrowseItems();
+            if (currentPlaylistId == PLAYLIST_LAYER_LIST) {
+                loadPlaylistList();
+            } else {
+                loadPlaylistDetail();
+            }
         }
     }
 
     // ==================== 本地浏览 ====================
-
-    private void loadFavoriteBrowseItems() {
-        List<BrowseItem> items = new ArrayList<>();
-        for (Song song : songAdapter.getFavoriteSongs()) {
-            items.add(BrowseItem.localSong(song));
-        }
-        browseAdapter.setItems(items);
-        lastLoadedBiliUrl = null;
-    }
-
-    private void filterFavoriteBrowseItems(String query) {
-        String q = query != null ? query.trim().toLowerCase() : "";
-        List<BrowseItem> items = new ArrayList<>();
-        for (Song song : songAdapter.getFavoriteSongs()) {
-            if (q.isEmpty() ||
-                (song.title != null && song.title.toLowerCase().contains(q)) ||
-                (song.artist != null && song.artist.toLowerCase().contains(q))) {
-                items.add(BrowseItem.localSong(song));
-            }
-        }
-        browseAdapter.setItems(items);
-        lastLoadedBiliUrl = null;
-    }
 
     private void loadLocalItems() {
         navigateLocalTo(localCurrentDir);
@@ -1526,6 +1558,10 @@ public class MainFragment extends BaseFloatFragment {
     // ==================== 从浏览项播放 ====================
 
     private void playFromBrowse(BrowseItem clickedItem) {
+        if (currentTab == 3) {
+            playFromPlaylist(clickedItem);
+            return;
+        }
         List<BrowseItem> items = browseAdapter.getItems();
         List<Song> playlist = new ArrayList<>();
         int playIndex = 0;
@@ -1638,6 +1674,949 @@ public class MainFragment extends BaseFloatFragment {
         navigateToPlayer(args);
     }
 
+    // ==================== 歌单 Tab ====================
+
+    /** 歌单Tab列表层：收藏置顶 + 自建歌单 + 新建卡；卡片挂第一首歌供封面渲染 */
+    private void loadPlaylistList() {
+        currentPlaylistId = PLAYLIST_LAYER_LIST;
+        currentPlaylistName = null;
+        playlistBar.setVisibility(View.GONE);
+
+        List<BrowseItem> items = new ArrayList<>();
+        List<Song> favSongs = FavoriteManager.loadFavorites(favDir);
+        BrowseItem favCard = BrowseItem.playlistCard("我的收藏",
+                com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE, favSongs.size());
+        if (!favSongs.isEmpty()) favCard.song = favSongs.get(0);
+        items.add(favCard);
+        playlistCache = com.jingxin.jingxinmusic.util.PlaylistManager.loadAll(requireContext());
+        for (com.jingxin.jingxinmusic.model.Playlist pl : playlistCache) {
+            List<Song> songs = com.jingxin.jingxinmusic.util.PlaylistManager
+                    .loadSongs(requireContext(), pl.id);
+            BrowseItem card = BrowseItem.playlistCard(pl.name, pl.id, songs.size());
+            card.playlistIsRadio = pl.isRadio; // 空电台歌单也用电台图标（元数据首曲定型）
+            if (!songs.isEmpty()) {
+                card.song = songs.get(0); // 首曲封面
+            }
+            items.add(card);
+        }
+        items.add(BrowseItem.playlistCard("新建歌单", BrowseItem.PLAYLIST_ID_NEW, 0));
+
+        browseAdapter.setItems(items);
+        lastLoadedBiliUrl = null;
+        updateCountText();
+    }
+
+    /** 歌单Tab详情层：曲目列表（收藏/自建） */
+    private void loadPlaylistDetail() {
+        playlistBar.setVisibility(View.VISIBLE);
+        tvPlaylistTitle.setText(currentPlaylistName != null ? currentPlaylistName : "");
+        playlistBar.post(() -> tvPlaylistTitle.setTextColor(
+                dynamicBgEnabled ? (isNightMode ? 0x99FFFFFF : 0x99222222)
+                        : ThemeColors.themedColor(isNightMode, ThemeColors.dayTextSecondary(), ThemeColors.nightTextSecondary())));
+        List<Song> songs = loadCurrentPlaylistSongs();
+        List<BrowseItem> items = new ArrayList<>();
+        for (Song song : songs) {
+            items.add(playlistSongItem(song));
+        }
+        browseAdapter.setItems(items);
+        lastLoadedBiliUrl = null;
+        updateCountText();
+    }
+
+    /** 当前详情层歌单的曲目（收藏转发 FavoriteManager，自建读 PlaylistManager） */
+    private List<Song> loadCurrentPlaylistSongs() {
+        if (currentPlaylistId == com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE) {
+            return FavoriteManager.loadFavorites(favDir);
+        }
+        return com.jingxin.jingxinmusic.util.PlaylistManager.loadSongs(requireContext(), currentPlaylistId);
+    }
+
+    /** 按音源分派 BrowseItem（歌单详情层，四源字段齐全可直接播放/加载封面） */
+    private BrowseItem playlistSongItem(Song song) {
+        switch (song.sourceType) {
+            case Song.SOURCE_BILI: return BrowseItem.biliSong(song);
+            case Song.SOURCE_RADIO: return BrowseItem.radioStation(song);
+            case Song.SOURCE_WEBDAV: return BrowseItem.webdavSongFull(song);
+            default: return BrowseItem.localSong(song);
+        }
+    }
+
+    /** 列表层歌单卡点击：新建 / 打开收藏 / 打开自建 */
+    private void onPlaylistCardClick(BrowseItem item) {
+        if (item.playlistId == BrowseItem.PLAYLIST_ID_NEW) {
+            showCreatePlaylistDialog();
+        } else {
+            currentPlaylistId = item.playlistId;
+            currentPlaylistName = item.name;
+            loadPlaylistDetail();
+        }
+    }
+
+    /** 长按：列表层自建歌单卡→重命名/删除；详情层曲目卡→上移/下移/移出 */
+    private boolean onPlaylistLongClick(BrowseItem item) {
+        if (item.source == BrowseItem.SOURCE_PLAYLIST) {
+            if (item.playlistId == com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE
+                    || item.playlistId == BrowseItem.PLAYLIST_ID_NEW) {
+                return false;
+            }
+            showManagePlaylistDialog(item);
+            return true;
+        } else if (!item.isDirectory && item.song != null) {
+            showPlaylistSongMenu(item);
+            return true;
+        }
+        return false;
+    }
+
+    /** 歌单外四Tab长按歌曲卡：WebDAV 现场构造 Song（同 playFromBrowse 播放链路）；song 缺失的卡不响应 */
+    private boolean onSongCardLongClick(BrowseItem item) {
+        if (item.isDirectory || item.source == BrowseItem.SOURCE_PLAYLIST) return false;
+        Song song = item.song;
+        if (song == null && item.source == Song.SOURCE_WEBDAV) {
+            WebDavScanner.DavItem davItem = new WebDavScanner.DavItem(
+                    item.name, item.path, item.url, false,
+                    item.size, item.modified, item.contentType);
+            song = WebDavScanner.davItemToSong(davItem, 0);
+        }
+        if (song == null || song.title == null || song.title.isEmpty()) return false;
+        showAddToPlaylistDialog(song);
+        return true;
+    }
+
+    // ==================== 添加到歌单浮窗（完全套用播放页动效/装扮弹窗风格） ====================
+    // 视觉规格唯一事实源同 PlayerFragment 选择类弹窗模板：贴左垂直居中、容器 pad10/20%黑/
+    // 左直角右圆角 r16、标题 18sp 主题色、item 16sp/140dp 定宽胶囊/三态色（青色发光选中/
+    // 暗灰禁用/灰底普通）/焦点态；列表区限高 80% 滚动；超高屏 maxSf 收缩。
+
+    /** 缩放系数：同播放页 panelScaleFactor（横屏 0.03/竖屏 0.0188 锚点，超高屏按内容高反算收缩） */
+    private float playlistPopupScale(int itemCount) {
+        android.util.DisplayMetrics dm = requireContext().getResources().getDisplayMetrics();
+        float density = dm.density;
+        int viewH = dm.heightPixels;
+        float basePx = android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_SP, 16, dm);
+        boolean landscape = dm.widthPixels > viewH * 1.2f;
+        float sf = Math.max(1f, viewH * (landscape ? 0.03f : 0.0188f) / basePx);
+        float heightFactor = 20f + 18f * 1.33f + 12f
+                + itemCount * (16f * 1.33f + 28f + 8f);
+        float maxSf = viewH * 0.85f / (heightFactor * density);
+        if (sf > maxSf) sf = maxSf;
+        return sf;
+    }
+
+    /**
+     * 弹窗容器背景（双层 LayerDrawable）：
+     * 底层 = 昼 90% 浅白 / 夜 90% 黑（不透明度主体，压住底部内容）；
+     * 顶层 = 封面主色动态渐变 60% 渗透（bgGradientDynamic 同款），形成色彩感
+     * 同时底色的深浅属性（昼亮夜暗）主导可视亮度。无封面主色时顶层退回主题渐变。
+     * 圆角左直右随 sf。封面切歌时主色由主页维护进 ThemeColors，弹窗即时取用。
+     */
+    private android.graphics.drawable.LayerDrawable playlistPanelBg(float density, float sf) {
+        float r = 16 * density * sf;
+        // 底层：90% 浅白 / 90% 黑
+        android.graphics.drawable.GradientDrawable base =
+                new android.graphics.drawable.GradientDrawable();
+        base.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
+        base.setColor(isNightMode ? 0xE6101010 : 0xE6F2F2F0);
+        // 顶层：封面动态渐变 60% 渗透
+        int dominant = ThemeColors.getDominantColor();
+        android.graphics.drawable.GradientDrawable grad = (dominant != -1)
+                ? ThemeColors.bgGradientDynamic(isNightMode, dominant)
+                : ThemeColors.bgGradient(isNightMode);
+        grad.setCornerRadii(new float[]{0, 0, r, r, r, r, 0, 0});
+        grad.setAlpha(153); // 60% 渗透：色彩可见，底色亮度主导
+        return new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{base, grad});
+    }
+
+    /** 标准面板容器：左直角右圆角、pad10、含标题钉顶；昼 90% 浅白 / 夜 90% 黑底，标题色随日夜 */
+    private android.widget.LinearLayout buildPlaylistPanelContainer(Context ctx, String titleText, float sf) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout container = new android.widget.LinearLayout(ctx);
+        container.setOrientation(android.widget.LinearLayout.VERTICAL);
+        container.setPadding(
+                (int) (10 * density * sf), (int) (10 * density * sf),
+                (int) (10 * density * sf), (int) (10 * density * sf));
+        container.setBackground(playlistPanelBg(density, sf));
+
+        android.widget.TextView title = new android.widget.TextView(ctx);
+        title.setText(titleText);
+        title.setTextColor(tabActiveColor()); // 与选中 Tab 文字同色（含动态取色模式）
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 18 * density * sf);
+        title.setGravity(android.view.Gravity.CENTER);
+        title.setSingleLine(true);
+        title.setPadding(0, 0, 0, (int) (12 * density * sf));
+        container.addView(title);
+        // 容器最小宽度 = 标题自然宽 + 左右 padding（长标题如删除确认不截断，完整显示）
+        title.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int titleNeed = title.getMeasuredWidth() + (int) (20 * density * sf);
+        container.setMinimumWidth(titleNeed);
+        return container;
+    }
+
+    /**
+     * 单列选项 item：自适应文字宽度圆角矩形式（不折行、所有项等宽对齐）、焦点态、
+     * 三态底色（disabled 优先于 selected），圆角 8dp 随 sf；夜间浅字/日间深字随日夜
+     */
+    private android.widget.TextView buildPlaylistPanelItem(Context ctx, String text, boolean selected,
+                                                             boolean disabled, float sf,
+                                                             View.OnClickListener onClick) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView item = new android.widget.TextView(ctx);
+        item.setText(text);
+        item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setSingleLine(true); // 禁止折行；超长由外层统一宽度控制
+        item.setPadding(
+                (int) (20 * density * sf), (int) (14 * density * sf),
+                (int) (20 * density * sf), (int) (14 * density * sf));
+        item.setFocusable(!disabled);
+        CompatUtil.setForegroundCompat(item, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+
+        // 圆角矩形底（8dp 随 sf）：色值随日夜选对比色系
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(10 * density * sf);
+        if (disabled) {
+            item.setTextColor(isNightMode ? 0xFF7A7A7A : 0xFF9A9A9A);
+            bg.setColor(isNightMode ? 0x992A2A2A : 0x99D8D8D4);
+        } else if (selected) {
+            item.setTextColor(ThemeColors.SPECTRUM_POPUP_SELECTED_TEXT);
+            bg.setColor(android.graphics.Color.argb(200, 0, 230, 180)); // 青色发光选中（不透明度提升）
+        } else {
+            item.setTextColor(isNightMode ? 0xFFE8E8E8 : 0xFF303030);
+            bg.setColor(isNightMode ? 0x99323232 : 0x99FFFFFF); // 夜深灰/日纯白圆角块
+        }
+        item.setBackground(bg);
+
+        // 先取自然文字宽度（含内边距），后续由调用方统一拉齐为最长项宽度
+        item.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        item.setTag(item.getMeasuredWidth());
+        int natural = item.getMeasuredWidth() > 0 ? item.getMeasuredWidth() : (int) (140 * density * sf);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                natural, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins((int) (6 * density * sf), (int) (4 * density * sf),
+                (int) (6 * density * sf), (int) (4 * density * sf));
+        item.setLayoutParams(lp);
+        item.setOnClickListener(onClick);
+        return item;
+    }
+
+    /**
+     * 填满型选项 item：宽度 MATCH_PARENT（随弹窗宽度=标题宽度伸缩，歌曲菜单等长标题场景用），
+     * 其余视觉规格同 buildPlaylistPanelItem（圆角矩形/三态色/焦点态/单行）
+     */
+    private android.widget.TextView buildPlaylistFullWidthItem(Context ctx, String text, float sf,
+                                                               View.OnClickListener onClick) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView item = new android.widget.TextView(ctx);
+        item.setText(text);
+        item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setSingleLine(true);
+        item.setPadding(
+                (int) (20 * density * sf), (int) (14 * density * sf),
+                (int) (20 * density * sf), (int) (14 * density * sf));
+        item.setFocusable(true);
+        CompatUtil.setForegroundCompat(item, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+        item.setTextColor(isNightMode ? 0xFFE8E8E8 : 0xFF303030);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(10 * density * sf);
+        bg.setColor(isNightMode ? 0x99323232 : 0x99FFFFFF);
+        item.setBackground(bg);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins((int) (6 * density * sf), (int) (4 * density * sf),
+                (int) (6 * density * sf), (int) (4 * density * sf));
+        item.setLayoutParams(lp);
+        item.setOnClickListener(onClick);
+        return item;
+    }
+
+    /** 拉齐列表内全部 item 宽度为最宽项（等宽对齐不折行）：在所有项 addView 完成后调 */
+    private void equalizePlaylistItemWidth(android.widget.LinearLayout list) {
+        int max = 0;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View c = list.getChildAt(i);
+            Object tag = c.getTag();
+            if (tag instanceof Integer) max = Math.max(max, (Integer) tag);
+        }
+        if (max <= 0) return;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View c = list.getChildAt(i);
+            Object tag = c.getTag();
+            if (!(tag instanceof Integer)) continue;
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) c.getLayoutParams();
+            lp.width = max;
+            c.setLayoutParams(lp);
+        }
+    }
+
+    /** 统一收尾：列表区装入限高 ScrollView（80% 屏高）→ PopupWindow 贴左垂直居中（同播放页 showPanelPopup） */
+    private void showPlaylistPanelPopup(android.widget.PopupWindow popup, Context ctx,
+                                        android.widget.LinearLayout container,
+                                        android.widget.LinearLayout list, float sf) {
+        float density = getResources().getDisplayMetrics().density;
+
+        // 可用高锚定两条流光线：上=标题栏底线 title_accent_line，下=迷你播放栏顶线 mini_shimmer_line，
+        // 各留 5px 上下边距；流光线不可见（未播放）时退回 80% 屏高居中
+        int topY = -1, bottomY = -1;
+        int[] loc = new int[2];
+        if (titleAccentLine != null && titleAccentLine.getVisibility() == View.VISIBLE
+                && titleAccentLine.getHeight() > 0) {
+            titleAccentLine.getLocationOnScreen(loc);
+            topY = loc[1] + titleAccentLine.getHeight();
+        }
+        if (miniShimmerLine != null && miniShimmerLine.getVisibility() == View.VISIBLE
+                && miniShimmerLine.getHeight() > 0 && miniShimmerLine.getWidth() > 0) {
+            miniShimmerLine.getLocationOnScreen(loc);
+            bottomY = loc[1];
+        } else if (miniPlayer != null && miniPlayer.getVisibility() == View.VISIBLE
+                && miniPlayer.getHeight() > 0) {
+            // 迷你栏可见但流光线未显示：用迷你栏顶边近似
+            miniPlayer.getLocationOnScreen(loc);
+            bottomY = loc[1];
+        }
+        int maxListH;
+        int popupTopY = -1; // 弹窗应处的屏幕 Y（上流光线+5px）
+        if (topY >= 0 && bottomY > topY) {
+            // 播放中：弹窗整体精确填满区间（顶=上流光线+5px，底=下流光线-5px）
+            popupTopY = topY + 5;
+            maxListH = bottomY - 5 - popupTopY;
+        } else if (topY >= 0) {
+            // 未播放（无下流光线/迷你栏）：顶=上流光线+5px，底=版权栏-2px
+            int copyrightY = -1;
+            if (tvCopyright != null && tvCopyright.getVisibility() == View.VISIBLE
+                    && tvCopyright.getHeight() > 0) {
+                int[] cLoc = new int[2];
+                tvCopyright.getLocationOnScreen(cLoc);
+                copyrightY = cLoc[1];
+            }
+            popupTopY = topY + 5;
+            if (copyrightY > popupTopY) {
+                maxListH = copyrightY - 2 - popupTopY;
+            } else {
+                maxListH = (int) (getResources().getDisplayMetrics().heightPixels * 0.80f);
+            }
+        } else {
+            maxListH = (int) (getResources().getDisplayMetrics().heightPixels * 0.80f);
+        }
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(ctx);
+        scroller.setFillViewport(false);
+        scroller.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // ScrollView/列表横向撑满容器：填满型选项（歌曲菜单等）随弹窗宽（=标题宽）伸缩；
+        // 弹窗整体宽度由容器 minimumWidth（标题宽）决定
+        scroller.addView(list, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        container.addView(scroller, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 流光线锚定模式：ScrollView 固定为区间高（弹窗上下边距各 5px 恒定）；
+        // 兜底模式：内容不超时限高、超出才裁剪
+        int scrollH = maxListH - (int) ((18 * 1.6f + 12 + 20) * density * sf);
+        android.widget.LinearLayout.LayoutParams sLp =
+                (android.widget.LinearLayout.LayoutParams) scroller.getLayoutParams();
+        if (popupTopY >= 0) {
+            sLp.height = Math.max(1, scrollH);
+        } else {
+            list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            if (list.getMeasuredHeight() > scrollH) {
+                sLp.height = Math.max(1, scrollH);
+            }
+        }
+        scroller.setLayoutParams(sLp);
+
+        popup.setContentView(container);
+        popup.setWidth(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        popup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        popup.setFocusable(true);
+        popup.setOutsideTouchable(true);
+        if (Build.VERSION.SDK_INT <= 22) {
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+        }
+        popup.setElevation(8 * density * sf);
+        if (rootLayout != null) {
+            if (popupTopY >= 0) {
+                // 精确锚定：贴左，顶边 = 上流光线下缘 + 5px（Gravity.TOP 坐标即屏顶偏移）
+                popup.showAtLocation(rootLayout,
+                        android.view.Gravity.START | android.view.Gravity.TOP, 0, popupTopY);
+            } else {
+                popup.showAtLocation(rootLayout,
+                        android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
+            }
+        }
+        // 日夜切换时还在展示则原地刷新配色（详情层曲目菜单/歌单管理/删除确认等通用）
+        registerPlaylistPanel(popup, container, sf);
+    }
+
+    // 当前活跃添加弹窗引用（含 sf），日夜切换时还在展示则刷新配色
+    private android.widget.LinearLayout activePlaylistPanel;
+    private float activePlaylistPanelSf = 1f;
+
+    /** 长按歌曲卡弹窗：自建歌单 + 新建（不含收藏），已含/类型不符隐藏；动效弹窗同风格 */
+    private void showAddToPlaylistDialog(final Song song) {
+        final Context ctx = requireContext();
+        final List<com.jingxin.jingxinmusic.model.Playlist> playlists =
+                com.jingxin.jingxinmusic.util.PlaylistManager.loadAll(ctx);
+
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, "添加到歌单", 1f);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        final boolean songIsRadio = song.sourceType == Song.SOURCE_RADIO;
+        int visibleCount = 1; // 新建项
+        List<com.jingxin.jingxinmusic.model.Playlist> visible = new ArrayList<>();
+        for (com.jingxin.jingxinmusic.model.Playlist pl : playlists) {
+            List<Song> plSongs = com.jingxin.jingxinmusic.util.PlaylistManager.loadSongs(ctx, pl.id);
+            boolean contains = false;
+            boolean typeMismatch = false;
+            for (Song s : plSongs) {
+                if (song.songKey().equals(s.songKey())) contains = true;
+                if ((s.sourceType == Song.SOURCE_RADIO) != songIsRadio) typeMismatch = true;
+            }
+            // 电台↔音乐互斥：类型不符直接隐藏；已含该歌也直接隐藏（不再显示「已在」灰项）
+            if (typeMismatch || contains) continue;
+            visible.add(pl);
+            visibleCount++;
+        }
+        float sf = playlistPopupScale(visibleCount);
+        container = buildPlaylistPanelContainer(ctx, "添加到歌单", sf);
+
+        for (final com.jingxin.jingxinmusic.model.Playlist pl : visible) {
+            list.addView(buildPlaylistPanelItem(ctx, pl.name, false, false, sf, v -> {
+                popup.dismiss();
+                boolean ok = com.jingxin.jingxinmusic.util.PlaylistManager.addSong(ctx, pl.id, song);
+                android.widget.Toast.makeText(ctx,
+                        ok ? "已添加到《" + pl.name + "》" : "已在《" + pl.name + "》中",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }));
+        }
+        list.addView(buildPlaylistPanelItem(ctx, "新建歌单并加入", false, false, sf, v -> {
+            popup.dismiss();
+            showCreatePlaylistDialog(song);
+        }));
+
+        // 所有选项按最宽项拉齐（等宽对齐不折行）
+        equalizePlaylistItemWidth(list);
+        // 流光区间锚定 + 日夜 90% 底色（showPlaylistPanelPopup 内统一登记日夜刷新）
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+    }
+
+    /** 简化面板收尾（无 ScrollView 列表，直接容器展示）：贴左垂直居中/流光锚定同主收尾 */
+    private void showPlaylistPanelPopup2(android.widget.PopupWindow popup, Context ctx,
+                                         android.widget.LinearLayout container,
+                                         android.widget.LinearLayout row, float sf) {
+        popup.setContentView(container);
+        popup.setWidth(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        popup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        popup.setFocusable(true);
+        popup.setOutsideTouchable(true);
+        if (Build.VERSION.SDK_INT <= 22) {
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+        }
+        popup.setElevation(8 * getResources().getDisplayMetrics().density * sf);
+        if (rootLayout != null) {
+            popup.showAtLocation(rootLayout,
+                    android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
+        }
+        // 日夜切换时还在展示则原地刷新配色
+        registerPlaylistPanel(popup, container, sf);
+        // 按钮行内两项等宽对齐（复用 equalize：遍历行内 TextView tag 逻辑）
+        equalizePlaylistItemWidth(row);
+    }
+
+    /** 通用登记：弹窗显示后登记面板引用，dismiss 自动清理；日夜切换时 refreshPlaylistPanelTheme 原地刷新 */
+    private void registerPlaylistPanel(android.widget.PopupWindow popup,
+                                       android.widget.LinearLayout container, float sf) {
+        final android.widget.LinearLayout finalPanel = container;
+        activePlaylistPanel = finalPanel;
+        activePlaylistPanelSf = sf;
+        popup.setOnDismissListener(() -> {
+            if (activePlaylistPanel == finalPanel) {
+                activePlaylistPanel = null;
+            }
+        });
+    }
+
+    /**
+     * 日夜切换时刷新活跃弹窗配色（容器底/标题/选项三态同步换色，不重建视图）。
+     * updateThemeUI 的两个主题变化入口（onResume 重读/prefs 与 ACTION_THEME_CHANGED 广播）都调用。
+     * 覆盖三类结构：面板菜单（标题+ScrollView选项）、输入卡（标题+输入框+按钮行）、通用。
+     */
+    private void refreshPlaylistPanelTheme() {
+        android.widget.LinearLayout panel = activePlaylistPanel;
+        if (panel == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        panel.setBackground(playlistPanelBg(density, activePlaylistPanelSf));
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            View child = panel.getChildAt(i);
+            if (child instanceof android.widget.TextView) {
+                // 标题：与选中 Tab 同色（随日夜/动态取色）
+                ((android.widget.TextView) child).setTextColor(tabActiveColor());
+            } else if (child instanceof android.widget.ScrollView) {
+                // 面板菜单：ScrollView 内选项列表整体刷新
+                android.view.ViewGroup vg = (android.view.ViewGroup) child;
+                for (int j = 0; j < vg.getChildCount(); j++) {
+                    View lv = vg.getChildAt(j);
+                    if (lv instanceof android.widget.LinearLayout) {
+                        refreshPlaylistItemColors((android.widget.LinearLayout) lv);
+                    }
+                }
+            } else if (child instanceof android.widget.EditText) {
+                // 输入卡：输入框文字/提示随日夜
+                android.widget.EditText et = (android.widget.EditText) child;
+                et.setTextColor(isNightMode ? 0xFFFFFFFF : 0xFF303030);
+                et.setHintTextColor(isNightMode ? 0x80FFFFFF : 0x80303030);
+            } else if (child instanceof android.widget.LinearLayout) {
+                // 输入卡按钮行：取消/主按钮按文字重刷三态
+                refreshPlaylistItemColors((android.widget.LinearLayout) child);
+            }
+        }
+    }
+
+    /** 弹窗选项行配色刷新：普通圆角块随日夜换、红色警示块保持红系、按钮刷新见卡片分支 */
+    private void refreshPlaylistItemColors(android.widget.LinearLayout list) {
+        float density = getResources().getDisplayMetrics().density;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View c = list.getChildAt(i);
+            if (!(c instanceof android.widget.TextView)) continue;
+            android.widget.TextView tv = (android.widget.TextView) c;
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(10 * density * activePlaylistPanelSf);
+            CharSequence text = tv.getText();
+            if (text != null && text.toString().contains("删除")) {
+                // 红色警示项：保持红系，仅微调亮度
+                bg.setColor(isNightMode ? 0x99B03030 : 0x99CC3A3A);
+                tv.setTextColor(0xFFFFF0F0);
+            } else {
+                bg.setColor(isNightMode ? 0x99323232 : 0x99FFFFFF);
+                tv.setTextColor(isNightMode ? 0xFFE8E8E8 : 0xFF303030);
+            }
+            tv.setBackground(bg);
+        }
+    }
+
+    /** 新建歌单（歌单Tab入口：创建后进入详情） */
+    private void showCreatePlaylistDialog() {
+        showCreatePlaylistDialog(null);
+    }
+
+    /**
+     * 新建歌单弹窗：居中卡片（同添加弹窗的封面双色渐变体系）——标题、输入框、取消/创建按钮行
+     * @param initialSong 非空时创建后直接加入这首（长按添加入口），不跳页；null 为歌单Tab新建卡
+     */
+    private void showCreatePlaylistDialog(final Song initialSong) {
+        final Context ctx = requireContext();
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        final android.widget.EditText input = new android.widget.EditText(ctx);
+        android.widget.LinearLayout card = buildPlaylistInputCard(ctx, "新建歌单", "歌单名称", null, input,
+                "取消", null,
+                "创建", () -> {
+                    String name = input.getText().toString().trim();
+                    com.jingxin.jingxinmusic.model.Playlist pl =
+                            com.jingxin.jingxinmusic.util.PlaylistManager.create(ctx, name);
+                    if (pl == null) {
+                        android.widget.Toast.makeText(ctx, "名称不能为空",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (initialSong != null) {
+                        com.jingxin.jingxinmusic.util.PlaylistManager.addSong(ctx, pl.id, initialSong);
+                        android.widget.Toast.makeText(ctx,
+                                "已创建《" + pl.name + "》并加入「" + initialSong.title + "」",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        // 浏览Tab中触发：不切页；若正停在歌单Tab列表层则刷新计数
+                        if (currentTab == 3 && currentPlaylistId == PLAYLIST_LAYER_LIST) {
+                            loadPlaylistList();
+                        }
+                    } else {
+                        android.widget.Toast.makeText(ctx, "已创建《" + pl.name + "》",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        currentPlaylistId = pl.id;
+                        currentPlaylistName = pl.name;
+                        loadPlaylistDetail();
+                    }
+                }, popup);
+        showPlaylistCardPopup(popup, ctx, card);
+    }
+
+    /** 自建歌单管理：重命名 / 删除（动效弹窗同风格） */
+    private void showManagePlaylistDialog(BrowseItem item) {
+        final Context ctx = requireContext();
+        String[] options = {"重命名", "删除歌单"};
+        float sf = playlistPopupScale(options.length + 1);
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, item.name, sf);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        for (int i = 0; i < options.length; i++) {
+            final String opt = options[i];
+            list.addView(buildPlaylistPanelItem(ctx, opt, false, false, sf, v -> {
+                popup.dismiss();
+                if ("重命名".equals(opt)) {
+                    showRenamePlaylistDialog(item.playlistId, item.name);
+                } else {
+                    showDeletePlaylistConfirm(item);
+                }
+            }));
+        }
+        equalizePlaylistItemWidth(list);
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+    }
+
+    /** 删除歌单确认（同风格弹窗：确认删除红色警示与取消同一行横排） */
+    private void showDeletePlaylistConfirm(BrowseItem item) {
+        final Context ctx = requireContext();
+        float sf = playlistPopupScale(2);
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx,
+                "删除「" + item.name + "」？歌单内歌曲不会被删除", sf);
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        // 同一行：确认删除（红）+ 取消（普通），横排间距 8dp
+        android.widget.LinearLayout row = new android.widget.LinearLayout(ctx);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        // 行内两块各占一半（weight=1），随弹窗宽度（=标题宽）伸缩
+        android.widget.TextView danger = buildPlaylistDangerItem(ctx, "确认删除", sf, v -> {
+            popup.dismiss();
+            if (com.jingxin.jingxinmusic.util.PlaylistManager.delete(ctx, item.playlistId)) {
+                android.widget.Toast.makeText(ctx, "已删除「" + item.name + "」",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                loadPlaylistList();
+            }
+        });
+        android.widget.LinearLayout.LayoutParams dlp =
+                (android.widget.LinearLayout.LayoutParams) danger.getLayoutParams();
+        dlp.width = 0;
+        dlp.weight = 1;
+        danger.setLayoutParams(dlp);
+        row.addView(danger);
+        android.widget.TextView cancelItem = buildPlaylistFullWidthItem(ctx, "取消", sf, v -> popup.dismiss());
+        android.widget.LinearLayout.LayoutParams clp =
+                (android.widget.LinearLayout.LayoutParams) cancelItem.getLayoutParams();
+        clp.width = 0;
+        clp.weight = 1;
+        cancelItem.setLayoutParams(clp);
+        row.addView(cancelItem);
+        container.addView(row);
+        showPlaylistPanelPopup2(popup, ctx, container, row, sf);
+    }
+
+
+    /** 重命名歌单弹窗：与新建同款居中卡片（复用 buildPlaylistInputCard） */
+    private void showRenamePlaylistDialog(long playlistId, String oldName) {
+        final Context ctx = requireContext();
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        final android.widget.EditText input = new android.widget.EditText(ctx);
+        android.widget.LinearLayout card = buildPlaylistInputCard(ctx, "重命名歌单", "歌单名称", oldName, input,
+                "取消", null,
+                "确定", () -> {
+                    String name = input.getText().toString().trim();
+                    if (!com.jingxin.jingxinmusic.util.PlaylistManager.rename(ctx, playlistId, name)) {
+                        android.widget.Toast.makeText(ctx, "名称不能为空",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (currentPlaylistId == playlistId) {
+                        currentPlaylistName = name;
+                        tvPlaylistTitle.setText(name);
+                    }
+                    loadPlaylistList();
+                }, popup);
+        showPlaylistCardPopup(popup, ctx, card);
+    }
+
+    /**
+     * 居中输入卡片（歌单输入弹窗通用容器）：与添加弹窗同体系——封面双色渐变背景（异步替换）、
+     * 18sp 主题色标题、胶囊输入框、取消/主按钮行；主按钮空输入时禁用灰
+     */
+    private android.widget.LinearLayout buildPlaylistInputCard(Context ctx, String titleText, String hint,
+                                                               String presetText, android.widget.EditText input,
+                                                               String negativeText, Runnable negativeAction,
+                                                               String positiveText, Runnable positiveAction,
+                                                               android.widget.PopupWindow popup) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout card = new android.widget.LinearLayout(ctx);
+        card.setOrientation(android.widget.LinearLayout.VERTICAL);
+        card.setPadding((int) (16 * density), (int) (14 * density),
+                (int) (16 * density), (int) (12 * density));
+        // 与添加弹窗同底色：昼 90% 浅白 / 夜 90% 黑，左直角右圆角
+        card.setBackground(playlistPanelBg(density, 1f));
+        if (Build.VERSION.SDK_INT >= 21) {
+            card.setElevation(10 * density);
+        }
+
+        // 标题
+        android.widget.TextView title = new android.widget.TextView(ctx);
+        title.setText(titleText);
+        title.setTextColor(tabActiveColor()); // 与选中 Tab 文字同色
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setGravity(android.view.Gravity.CENTER);
+        title.setPadding(0, 0, 0, (int) (12 * density));
+        card.addView(title);
+
+        // 输入框：胶囊底、主题输入文字色
+        input.setHint(hint);
+        if (presetText != null) {
+            input.setText(presetText);
+            input.setSelection(presetText.length());
+        }
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setSingleLine(true);
+        input.setTextColor(isNightMode ? 0xFFFFFFFF : 0xFF303030);
+        input.setHintTextColor(isNightMode ? 0x80FFFFFF : 0x80303030);
+        android.graphics.drawable.GradientDrawable inputBg = new android.graphics.drawable.GradientDrawable();
+        inputBg.setCornerRadius(10 * density);
+        inputBg.setColor(isNightMode ? 0x59FFFFFF : 0x59FFFFFF); // 35% 白输入底（深浅底均可读）
+        input.setBackground(inputBg);
+        input.setPadding((int) (14 * density), (int) (10 * density),
+                (int) (14 * density), (int) (10 * density));
+        card.addView(input, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 按钮行：取消（灰）+ 主按钮（青，空输入禁用）
+        android.widget.LinearLayout btnRow = new android.widget.LinearLayout(ctx);
+        btnRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        btnRow.setGravity(android.view.Gravity.END);
+        android.widget.LinearLayout.LayoutParams rowLp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = (int) (14 * density);
+        btnRow.setLayoutParams(rowLp);
+
+        android.widget.TextView btnNegative = buildPlaylistBtn(ctx, negativeText, false, density, v -> {
+            popup.dismiss();
+            if (negativeAction != null) negativeAction.run();
+        });
+        android.widget.TextView btnPositive = buildPlaylistBtn(ctx, positiveText, false, density, v -> {
+            if (input.getText().toString().trim().isEmpty()) return;
+            popup.dismiss();
+            positiveAction.run();
+        });
+        // 空输入实时禁用主按钮
+        android.text.TextWatcher watcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                boolean empty = s.toString().trim().isEmpty();
+                btnPositive.setAlpha(empty ? 0.4f : 1f);
+                btnPositive.setEnabled(!empty);
+            }
+        };
+        input.addTextChangedListener(watcher);
+        btnRow.addView(btnNegative);
+        android.widget.LinearLayout.LayoutParams posLp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        posLp.leftMargin = (int) (10 * density);
+        btnRow.addView(btnPositive, posLp);
+        card.addView(btnRow);
+
+        if (presetText == null) {
+            btnPositive.setAlpha(0.4f);
+            btnPositive.setEnabled(false);
+        }
+        return card;
+    }
+
+    /** 弹窗胶囊按钮：主按钮青发光底深字，次按钮灰底浅字，统一圆角与内边距 */
+    private android.widget.TextView buildPlaylistBtn(Context ctx, String text, boolean primary,
+                                                      float density, View.OnClickListener onClick) {
+        android.widget.TextView btn = new android.widget.TextView(ctx);
+        btn.setText(text);
+        btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        btn.setGravity(android.view.Gravity.CENTER);
+        btn.setPadding((int) (18 * density), (int) (8 * density),
+                (int) (18 * density), (int) (8 * density));
+        btn.setFocusable(true);
+        CompatUtil.setForegroundCompat(btn, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(16 * density);
+        if (primary) {
+            btn.setTextColor(ThemeColors.SPECTRUM_POPUP_SELECTED_TEXT);
+            bg.setColor(android.graphics.Color.argb(153, 0, 230, 180));
+        } else {
+            btn.setTextColor(ThemeColors.SPECTRUM_POPUP_NORMAL_TEXT);
+            bg.setColor(android.graphics.Color.argb(153, 68, 68, 68));
+        }
+        btn.setBackground(bg);
+        btn.setOnClickListener(onClick);
+        return btn;
+    }
+
+    /** 卡片弹窗收尾：贴左垂直居中展示（与添加弹窗同位），复用封面渐变取色 */
+    private void showPlaylistCardPopup(android.widget.PopupWindow popup, Context ctx,
+                                       android.widget.LinearLayout card) {
+        popup.setContentView(card);
+        float density = getResources().getDisplayMetrics().density;
+        int minEdge = Math.min(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels);
+        popup.setWidth(Math.max((int) (minEdge * 0.42f), (int) (280 * density)));
+        popup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        popup.setFocusable(true);
+        popup.setOutsideTouchable(true);
+        if (Build.VERSION.SDK_INT <= 22) {
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+        }
+        if (rootLayout != null) {
+            popup.showAtLocation(rootLayout,
+                    android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
+        }
+        // 日夜切换时还在展示则原地刷新配色（输入卡与面板菜单同机制）
+        registerPlaylistPanel(popup, card, 1f);
+    }
+
+    /** 详情层曲目长按菜单：上移/下移/移出（收藏详情层仅「取消收藏」），动效弹窗同风格 */
+    private void showPlaylistSongMenu(BrowseItem item) {
+        final Context ctx = requireContext();
+        final Song song = item.song;
+        boolean isFav = currentPlaylistId == com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE;
+        String[] options = isFav ? new String[]{"取消收藏"} : new String[]{"上移", "下移", "移出歌单"};
+        float sf = playlistPopupScale(options.length + 1);
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, song.title, sf);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        for (int i = 0; i < options.length; i++) {
+            final String opt = options[i];
+            final boolean isFavCase = isFav;
+            list.addView(buildPlaylistFullWidthItem(ctx, opt, sf, v -> {
+                popup.dismiss();
+                if (isFavCase) {
+                    FavoriteManager.removeFavorite(favDir, song);
+                    loadPlaylistDetail();
+                    return;
+                }
+                List<BrowseItem> items = browseAdapter.getItems();
+                int index = -1;
+                for (int j = 0; j < items.size(); j++) {
+                    if (items.get(j) == item) { index = j; break; }
+                }
+                if (index < 0) return;
+                if ("上移".equals(opt)) {
+                    com.jingxin.jingxinmusic.util.PlaylistManager.moveSong(ctx, currentPlaylistId, index, index - 1);
+                } else if ("下移".equals(opt)) {
+                    com.jingxin.jingxinmusic.util.PlaylistManager.moveSong(ctx, currentPlaylistId, index, index + 1);
+                } else {
+                    com.jingxin.jingxinmusic.util.PlaylistManager.removeSong(ctx, currentPlaylistId, song);
+                }
+                loadPlaylistDetail();
+            }));
+        }
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+    }
+
+    /** 危险操作选项（删除类）：红色调圆角矩形，宽度自适应等宽逻辑同普通项 */
+    private android.widget.TextView buildPlaylistDangerItem(Context ctx, String text, float sf,
+                                                              View.OnClickListener onClick) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView item = new android.widget.TextView(ctx);
+        item.setText(text);
+        item.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 16 * density * sf);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setSingleLine(true);
+        item.setPadding(
+                (int) (20 * density * sf), (int) (14 * density * sf),
+                (int) (20 * density * sf), (int) (14 * density * sf));
+        item.setFocusable(true);
+        CompatUtil.setForegroundCompat(item, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+        item.setTextColor(0xFFFFF0F0);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(10 * density * sf);
+        bg.setColor(0x99CC3A3A); // 红色警示底
+        item.setBackground(bg);
+        item.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        item.setTag(item.getMeasuredWidth());
+        int natural = item.getMeasuredWidth() > 0 ? item.getMeasuredWidth() : (int) (140 * density * sf);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                natural, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins((int) (6 * density * sf), (int) (4 * density * sf),
+                (int) (6 * density * sf), (int) (4 * density * sf));
+        item.setLayoutParams(lp);
+        item.setOnClickListener(onClick);
+        return item;
+    }
+
+    /** 歌单Tab搜索：列表层过滤歌单名，详情层过滤曲目 */
+    private void filterPlaylistItems(String query) {
+        String q = query != null ? query.trim().toLowerCase() : "";
+        if (currentPlaylistId == PLAYLIST_LAYER_LIST) {
+            List<BrowseItem> items = new ArrayList<>();
+            if (q.isEmpty() || "我的收藏".toLowerCase().contains(q)) {
+                List<Song> favSongs = FavoriteManager.loadFavorites(favDir);
+                BrowseItem favCard = BrowseItem.playlistCard("我的收藏",
+                        com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE, favSongs.size());
+                if (!favSongs.isEmpty()) favCard.song = favSongs.get(0); // 首曲封面
+                items.add(favCard);
+            }
+            if (playlistCache != null) {
+                for (com.jingxin.jingxinmusic.model.Playlist pl : playlistCache) {
+                    if (q.isEmpty() || (pl.name != null && pl.name.toLowerCase().contains(q))) {
+                        List<Song> songs = com.jingxin.jingxinmusic.util.PlaylistManager
+                                .loadSongs(requireContext(), pl.id);
+                        BrowseItem card = BrowseItem.playlistCard(pl.name, pl.id, songs.size());
+                        card.playlistIsRadio = pl.isRadio; // 空电台歌单也用电台图标（元数据首曲定型）
+                        if (!songs.isEmpty()) {
+                            card.song = songs.get(0); // 首曲封面
+                        }
+                        items.add(card);
+                    }
+                }
+            }
+            items.add(BrowseItem.playlistCard("新建歌单", BrowseItem.PLAYLIST_ID_NEW, 0));
+            browseAdapter.setItems(items);
+        } else {
+            List<BrowseItem> items = new ArrayList<>();
+            for (Song song : loadCurrentPlaylistSongs()) {
+                if (q.isEmpty()
+                        || (song.title != null && song.title.toLowerCase().contains(q))
+                        || (song.artist != null && song.artist.toLowerCase().contains(q))) {
+                    items.add(playlistSongItem(song));
+                }
+            }
+            browseAdapter.setItems(items);
+        }
+        lastLoadedBiliUrl = null;
+    }
+
+    /** 歌单详情层点歌播放：收集全部曲目，经 webdav_playlist 通道持久化队列 */
+    private void playFromPlaylist(BrowseItem clickedItem) {
+        List<Song> songs = new ArrayList<>();
+        int playIndex = 0;
+        List<BrowseItem> items = browseAdapter.getItems();
+        for (BrowseItem item : items) {
+            if (!item.isDirectory && item.song != null) {
+                songs.add(item.song);
+                if (item == clickedItem) {
+                    playIndex = songs.size() - 1;
+                }
+            }
+        }
+        if (songs.isEmpty()) return;
+
+        // 内置收藏歌单走 favorites 模式（播放页从 FavoriteManager 重读队列）；
+        // 自建歌单曲目已 saveWebDavPlaylist 持久化，走 playlist 模式恢复
+        boolean isFav = currentPlaylistId == com.jingxin.jingxinmusic.model.Playlist.ID_FAVORITE;
+        if (!isFav) {
+            saveWebDavPlaylist(songs, playIndex);
+        }
+
+        Bundle args = new Bundle();
+        Intent temp = new Intent();
+        songs.get(playIndex).toIntent(temp);
+        if (temp.getExtras() != null) args.putAll(temp.getExtras());
+        args.putInt("position", playIndex);
+        args.putString("playlist_mode", isFav ? "favorites" : "playlist");
+        navigateToPlayer(args);
+    }
+
     // ==================== 数量文本 ====================
 
     private void updateCountText() {
@@ -1677,7 +2656,25 @@ public class MainFragment extends BaseFloatFragment {
                 tvSongCount.setText(stationCount + " 个电台");
             }
         } else {
-            tvSongCount.setText(songAdapter.getFavoriteSongs().size() + " 首收藏");
+            // 歌单Tab：列表层显示歌单数，详情层显示曲数
+            List<BrowseItem> items = browseAdapter.getItems();
+            if (currentPlaylistId == PLAYLIST_LAYER_LIST) {
+                int playlistCount = 0;
+                for (BrowseItem item : items) {
+                    // 收藏卡 + 自建歌单卡（新建卡不计）
+                    if (item.source == BrowseItem.SOURCE_PLAYLIST
+                            && item.playlistId != BrowseItem.PLAYLIST_ID_NEW) {
+                        playlistCount++;
+                    }
+                }
+                tvSongCount.setText(playlistCount + " 个歌单");
+            } else {
+                int songCount = 0;
+                for (BrowseItem item : items) {
+                    if (!item.isDirectory) songCount++;
+                }
+                tvSongCount.setText(songCount + " 首歌曲");
+            }
         }
     }
 
@@ -1725,6 +2722,8 @@ public class MainFragment extends BaseFloatFragment {
             pathBar.setBackground(useDynamic ? null : ThemeColors.barGradient(true));
             tvBrowsePath.setTextColor(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
             btnNavigateBack.setColorFilter(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
+            tvPlaylistTitle.setTextColor(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
+            ((ImageView) btnPlaylistBack).setColorFilter(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
             btnWebDavSettings.setColorFilter(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
             btnBiliSettings.setColorFilter(useDynamic ? 0x99FFFFFF : ThemeColors.nightTextSecondary());
             btnGoWebDavSettings.setTextColor(useDynamic ? 0xFFFFFFFF : ThemeColors.nightTabActive());
@@ -1752,6 +2751,8 @@ public class MainFragment extends BaseFloatFragment {
             pathBar.setBackground(useDynamic ? null : ThemeColors.barGradient(false));
             tvBrowsePath.setTextColor(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
             btnNavigateBack.setColorFilter(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
+            tvPlaylistTitle.setTextColor(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
+            ((ImageView) btnPlaylistBack).setColorFilter(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
             btnWebDavSettings.setColorFilter(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
             btnBiliSettings.setColorFilter(useDynamic ? 0x99222222 : ThemeColors.dayTextSecondary());
             btnGoWebDavSettings.setTextColor(useDynamic ? 0xFF222222 : ThemeColors.dayTabActive());

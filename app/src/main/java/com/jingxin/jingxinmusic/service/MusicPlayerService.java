@@ -1360,9 +1360,9 @@ public class MusicPlayerService extends Service {
                 // 目录模式的路径集（恢复后作为上下文归位）
                 java.util.Set<String> paths = prefs.getStringSet("folder_song_paths", null);
 
-                if ("webdav".equals(mode) || "bili".equals(mode)
+                if ("webdav".equals(mode) || "bili".equals(mode) || "playlist".equals(mode)
                         || prefs.getBoolean("from_webdav", false)) {
-                    // WebDAV/B站：整队列已持久化，position 即该队列内的索引
+                    // WebDAV/B站/歌单：整队列已持久化，position 即该队列内的索引
                     queue = loadSavedWebDavPlaylist();
                     if (!queue.isEmpty()) {
                         start = (savedIndex >= 0 && savedIndex < queue.size())

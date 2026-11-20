@@ -30,18 +30,16 @@ public class FavoriteManager {
     }
 
     /**
-     * 收藏歌曲（去重）
+     * 收藏歌曲（去重：按 songKey 判等，同名不同源不误合并）
      */
     public static void addFavorite(File favDir, Song song) {
         if (song == null || song.title == null) return;
+        String key = song.songKey();
 
         List<Song> list = loadFavorites(favDir);
 
-        // 去重
         for (int i = list.size() - 1; i >= 0; i--) {
-            Song s = list.get(i);
-            if (s.title != null && s.title.equals(song.title) &&
-                (s.artist == null || s.artist.equals(song.artist))) {
+            if (key.equals(list.get(i).songKey())) {
                 list.remove(i);
             }
         }
@@ -51,17 +49,16 @@ public class FavoriteManager {
     }
 
     /**
-     * 取消收藏
+     * 取消收藏（按 songKey 判等）
      */
     public static void removeFavorite(File favDir, Song song) {
         if (song == null || song.title == null) return;
+        String key = song.songKey();
 
         List<Song> list = loadFavorites(favDir);
 
         for (int i = list.size() - 1; i >= 0; i--) {
-            Song s = list.get(i);
-            if (s.title != null && s.title.equals(song.title) &&
-                (s.artist == null || s.artist.equals(song.artist))) {
+            if (key.equals(list.get(i).songKey())) {
                 list.remove(i);
             }
         }
@@ -70,13 +67,14 @@ public class FavoriteManager {
     }
 
     /**
-     * 检查是否已收藏
+     * 检查是否已收藏（按 songKey 判等）
      */
-    public static boolean isFavorite(File favDir, String title, String artist) {
+    public static boolean isFavorite(File favDir, Song song) {
+        if (song == null) return false;
+        String key = song.songKey();
         List<Song> list = loadFavorites(favDir);
         for (Song s : list) {
-            if (s.title != null && s.title.equals(title) &&
-                (s.artist == null || s.artist.equals(artist))) {
+            if (key.equals(s.songKey())) {
                 return true;
             }
         }

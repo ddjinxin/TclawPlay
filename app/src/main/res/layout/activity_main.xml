@@ -201,7 +201,7 @@
                 android:singleLine="true" />
         </LinearLayout>
 
-        <!-- 收藏 -->
+        <!-- 歌单（内置收藏 + 自建歌单） -->
         <LinearLayout
             android:id="@+id/tab_favorite"
             android:layout_width="0dp"
@@ -217,7 +217,7 @@
                 android:id="@+id/tab_favorite_top"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="FAVORITE"
+                android:text="PLAYLIST"
                 android:textSize="6sp"
                 android:singleLine="true"
                 android:letterSpacing="0.1" />
@@ -227,7 +227,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3.5dp"
-                android:text="收藏"
+                android:text="歌单"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
@@ -462,7 +462,39 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 收藏歌曲列表 -->
+        <!-- 歌单栏（歌单Tab详情层：返回列表层 + 歌单名） -->
+        <LinearLayout
+            android:id="@+id/playlist_bar"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="16dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/btn_playlist_back"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="8dp"
+                android:src="@drawable/ic_back_arrow"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?attr/selectableItemBackgroundBorderless" />
+
+            <TextView
+                android:id="@+id/tv_playlist_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="middle"
+                android:singleLine="true"
+                android:textSize="13sp"
+                android:layout_marginStart="4dp" />
+        </LinearLayout>
+
+        <!-- 歌单/收藏网格 -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rv_song_list"
             android:layout_width="match_parent"

@@ -32,6 +32,7 @@ public class FolderCoverView extends View {
     private Bitmap defaultCoverBitmap;  // 默认封面缓存
     private boolean nightMode = true;
     private boolean radioStyle;         // 电台目录卡：中心图标用 radio 图标（默认=耳机）
+    private boolean newPlaylistStyle;   // 新建歌单卡：中心图标用圆环+加号（优先级最高）
 
     // 渐变背景色
     private int gradientStart = 0;
@@ -76,6 +77,14 @@ public class FolderCoverView extends View {
         invalidate();
     }
 
+    /** 新建歌单卡模式：中心图标用圆环+加号（优先级高于 radio/music） */
+    public void setNewPlaylistStyle(boolean isNew) {
+        if (newPlaylistStyle == isNew) return;
+        newPlaylistStyle = isNew;
+        defaultCoverBitmap = null;
+        invalidate();
+    }
+
     /** 设置外部6色循环渐变色 */
     public void setGradientColors(int startColor, int endColor) {
         this.gradientStart = startColor;
@@ -99,8 +108,9 @@ public class FolderCoverView extends View {
     private Bitmap ensureDefaultCover() {
         if (defaultCoverBitmap != null && !defaultCoverBitmap.isRecycled()) return defaultCoverBitmap;
         try {
-            Drawable drawable = ContextCompat.getDrawable(getContext(),
-                    radioStyle ? R.drawable.ic_radio_station : R.drawable.ic_music_icon);
+            int resId = newPlaylistStyle ? R.drawable.ic_add_playlist
+                    : radioStyle ? R.drawable.ic_radio_station : R.drawable.ic_music_icon;
+            Drawable drawable = ContextCompat.getDrawable(getContext(), resId);
             if (drawable == null) return null;
             int size = 256;
             defaultCoverBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
