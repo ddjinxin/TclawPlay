@@ -171,7 +171,6 @@ public class ImmersivePageV2 extends StagePage {
             @Override public void onNext() { if (actions != null) actions.playNext(); notifyActivity(); }
             @Override public void onPlayOrder() { if (actions != null) actions.togglePlayOrder(); notifyActivity(); }
             @Override public void onHistory() { if (actions != null) actions.showHistoryDialog(); notifyActivity(); }
-            @Override public void onHistoryLongPress() { if (actions != null) actions.showQueuePopup(); notifyActivity(); }
             @Override public void onFavorite() {
                 if (actions != null) { actions.toggleFavorite(); syncControlExtras(); notifyActivity(); }
             }

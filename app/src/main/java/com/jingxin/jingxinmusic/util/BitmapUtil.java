@@ -1,11 +1,14 @@
 package com.jingxin.jingxinmusic.util;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+
+import java.io.InputStream;
 
 /**
  * Bitmap 工具类：降采样解码、圆形裁剪等
@@ -51,6 +54,38 @@ public class BitmapUtil {
         opts.inSampleSize = calculateInSampleSize(opts, reqWidth, reqHeight);
         opts.inJustDecodeBounds = false;
         return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    }
+
+    /**
+     * 从 content Uri 降采样解码 Bitmap（专辑封面等 MediaStore 路径）：
+     * 先 inJustDecodeBounds 只取尺寸计算 inSampleSize，再真实解码，
+     * 避免大图（全分辨率）在低内存设备上 OOM。
+     */
+    public static Bitmap decodeSampledFromUri(Context context, String uriString, int reqWidth, int reqHeight) {
+        if (context == null || uriString == null || uriString.isEmpty()) return null;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(uriString);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            InputStream is = context.getContentResolver().openInputStream(uri);
+            if (is == null) return null;
+            try {
+                BitmapFactory.decodeStream(is, null, opts);
+            } finally {
+                try { is.close(); } catch (Exception ignored) {}
+            }
+            opts.inSampleSize = calculateInSampleSize(opts, reqWidth, reqHeight);
+            opts.inJustDecodeBounds = false;
+            is = context.getContentResolver().openInputStream(uri);
+            if (is == null) return null;
+            try {
+                return BitmapFactory.decodeStream(is, null, opts);
+            } finally {
+                try { is.close(); } catch (Exception ignored) {}
+            }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

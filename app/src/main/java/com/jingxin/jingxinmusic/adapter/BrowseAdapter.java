@@ -474,35 +474,49 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
      * 注意：coverCache 位图被歌曲卡共享，严禁交给 BitmapUtil.scaleToMaxSize
      * （其会回收源图，曾致共享位图被回收后二次访问崩溃），缓存路径只走副本缩放。
      */
+    private String playlistCoverKey(Song song) {
+        return song.title + "|" + (song.filePath != null ? song.filePath : "")
+                + "|" + (song.coverUrl != null ? song.coverUrl : "");
+    }
+
     private Bitmap findPlaylistFirstSongCover(Song song) {
         if (song == null || song.title == null || song.title.isEmpty()) return null;
+        final String key = playlistCoverKey(song);
         try {
-            Bitmap cached = coverCache.get(song.title);
+            Bitmap cached = coverCache.get(key);
             if (cached != null) {
                 if (!cached.isRecycled()) return safeScaleCopy(cached, 300);
-                coverCache.remove(song.title); // 污染条目清除
+                coverCache.remove(key); // 污染条目清除
             }
             Bitmap disk = CoverLoader.findCachedCoverByName(context, song.title);
-            if (disk != null) return disk;
-            if (SettingsFragment.isLocalCoverPriority(context)
-                    && song.filePath != null && new File(song.filePath).exists()) {
+            if (disk != null) {
+                coverCache.put(key, disk);
+                return disk;
+            }
+            // 歌单卡首屏即取歌单内首曲的内嵌封面：不依赖「本地优先」开关，
+            // 避免首次进歌单卡只能走在线（慢/无网→空白），本地命中即回写内存，二次进入秒出
+            if (song.filePath != null && new File(song.filePath).exists()) {
                 Bitmap emb = CoverFetcher.extractEmbeddedCover(song.filePath, 200, 200);
-                if (emb != null) return emb;
+                if (emb != null) {
+                    coverCache.put(key, emb);
+                    return emb;
+                }
             }
             if (song.albumArt != null && !song.albumArt.isEmpty()) {
-                try {
-                    Bitmap art = BitmapUtil.scaleToMaxSize(
-                            BitmapFactory.decodeStream(
-                                    context.getContentResolver().openInputStream(
-                                            android.net.Uri.parse(song.albumArt))), 300);
-                    if (art != null) return art;
-                } catch (Exception ignored) {
+                // 降采样解码：大专辑封面不在低内存设备（车机）上全解 OOM
+                Bitmap art = BitmapUtil.decodeSampledFromUri(context, song.albumArt, 300, 300);
+                if (art != null) {
+                    coverCache.put(key, art);
+                    return art;
                 }
             }
             // B站视频封面/电台favicon
             if (song.coverUrl != null && !song.coverUrl.isEmpty()) {
                 Bitmap net = com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(song.coverUrl);
-                return safeScaleCopy(net, 300);
+                if (net != null && !net.isRecycled()) {
+                    coverCache.put(key, net);
+                    return safeScaleCopy(net, 300);
+                }
             }
         } catch (Exception ignored) {
         }
@@ -515,7 +529,8 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
      */
     private void fetchPlaylistCoverOnline(ViewHolder holder, int position, Song song) {
         if (context == null || song == null || song.title == null || song.title.isEmpty()) return;
-        final String coverKey = song.title;
+        // 去重/缓存键用「歌名+来源」身份，避免同名不同歌互跳（第一张同名卡占用键导致第二张永不请求）
+        final String coverKey = playlistCoverKey(song);
         synchronized (loadingCovers) {
             if (loadingCovers.contains(coverKey)) return;
             loadingCovers.add(coverKey);
@@ -598,16 +613,28 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         return BitmapUtil.scaleToMaxSize(result, 300);
     }
 
-    /** B站多P视频目录：获取第一首分P标题，查本地封面缓存，降级下载视频封面 */
+    /** B站目录封面：多P视频取首分P封面；收藏夹目录（第一级）从下面第一个视频继承 */
     private Bitmap findBiliCover(BrowseItem dirItem) {
         try {
-            String bvid = dirItem.biliBvid;
-            if (bvid == null || bvid.isEmpty()) return null;
-
             com.jingxin.jingxinmusic.util.BiliConfig config =
                     new com.jingxin.jingxinmusic.util.BiliConfig(context);
 
+            // 收藏夹目录：无 bvid，从下方第一个视频继承封面
+            if (dirItem.biliBvid == null || dirItem.biliBvid.isEmpty()) {
+                long folderId = dirItem.biliFolderId;
+                if (folderId <= 0) return null;
+                java.util.List<com.jingxin.jingxinmusic.util.BiliApi.FavoriteItem> items =
+                        com.jingxin.jingxinmusic.util.BiliApi.getFavoriteItems(folderId, config);
+                if (items == null || items.isEmpty()) return null;
+                String cover = items.get(0).cover;
+                if (cover != null && !cover.isEmpty()) {
+                    return com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(cover);
+                }
+                return null;
+            }
+
             // 获取分P列表，取第一首的标题
+            String bvid = dirItem.biliBvid;
             java.util.List<com.jingxin.jingxinmusic.util.BiliApi.VideoPage> pages =
                     com.jingxin.jingxinmusic.util.BiliApi.getVideoPages(bvid, config);
             if (pages == null || pages.isEmpty()) return null;

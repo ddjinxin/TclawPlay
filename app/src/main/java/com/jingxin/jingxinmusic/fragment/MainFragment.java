@@ -542,10 +542,14 @@ public class MainFragment extends BaseFloatFragment {
         });
 
         // 长按：歌单Tab管理（重命名/删除、上移/下移/移出）；
-        // 其余Tab具体歌曲卡→「添加到歌单」（WebDAV 现场构造，同播放链路）
+        // 其余Tab目录卡→「末级目录新建歌单」（本地/云/B站/电台）；
+        // 具体歌曲卡→「添加到歌单」（WebDAV 现场构造，同播放链路）
         browseAdapter.setOnItemLongClickListener((item, position) -> {
             if (currentTab == 3) {
                 return onPlaylistLongClick(item);
+            }
+            if (item.isDirectory) {
+                return onDirectoryCardLongClick(item);
             }
             return onSongCardLongClick(item);
         });
@@ -1017,6 +1021,10 @@ public class MainFragment extends BaseFloatFragment {
             browseArea.setVisibility(View.VISIBLE);
             favoriteArea.setVisibility(View.GONE);
         }
+        // 歌单 Tab：主页不保留搜索行
+        if (searchBarContainer != null) {
+            searchBarContainer.setVisibility(mode == 3 ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void setTabColor(TextView top, TextView title, boolean selected, int activeColor, int inactiveColor) {
@@ -1461,46 +1469,7 @@ public class MainFragment extends BaseFloatFragment {
 
         final String finalTag = tag;
         executor.execute(() -> {
-            List<Song> stations = null;
-            if (RadioBrowserApi.TAG_FAVORITE.equals(finalTag)) {
-                stations = RadioFavoriteManager.loadFavorites(requireContext());
-                if (stations == null) stations = new ArrayList<>();
-            } else if (RadioBrowserApi.TAG_HOT.equals(finalTag)) {
-                stations = RadioBrowserApi.fetchHot(50);
-            } else if ("中国".equals(finalTag)) {
-                stations = RadioBrowserApi.fetchByCountry("China", 50);
-            } else if (RadioBrowserApi.TAG_HK.equals(finalTag)) {
-                // 中国香港：社区库 countrycode=HK 分列收录，bycountry/China 查不到
-                stations = RadioBrowserApi.fetchHk(50);
-            } else if (RadioBrowserApi.TAG_TW.equals(finalTag)) {
-                // 中国台湾：社区库 countrycode=TW 分列收录
-                stations = RadioBrowserApi.fetchTw(50);
-            } else if (RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
-                // 自定义清单分类：本地读 Download/jingxin_radio.json，不走网络
-                stations = RadioBrowserApi.loadCustomStations(requireContext(), finalTag);
-            } else {
-                stations = RadioBrowserApi.fetchByTag(finalTag, 50);
-            }
-            // 目录失败兜底：读缓存 → 中国/热门再试种子（自定义分类纯本地，不走网络兜底）
-            if ((stations == null || stations.isEmpty())
-                    && !RadioBrowserApi.TAG_FAVORITE.equals(finalTag)
-                    && !RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
-                String cacheKey = RadioBrowserApi.TAG_HOT.equals(finalTag) ? "hot"
-                        : ("中国".equals(finalTag) ? "cn"
-                        : (RadioBrowserApi.TAG_HK.equals(finalTag) ? "hk"
-                        : (RadioBrowserApi.TAG_TW.equals(finalTag) ? "tw"
-                        : "tag_" + finalTag)));
-                String cached = RadioBrowserApi.readCache(requireContext(), cacheKey,
-                        24 * 60 * 60 * 1000L);
-                if (cached != null) {
-                    stations = RadioBrowserApi.parseStationJson(cached);
-                }
-                if ((stations == null || stations.isEmpty())
-                        && ("热门".equals(finalTag) || "中国".equals(finalTag)
-                        || RadioBrowserApi.TAG_HK.equals(finalTag) || RadioBrowserApi.TAG_TW.equals(finalTag))) {
-                    stations = RadioBrowserApi.loadSeed(requireContext());
-                }
-            }
+            List<Song> stations = fetchRadioStations(finalTag);
             List<BrowseItem> browseItems = new ArrayList<>();
             if (stations != null) {
                 for (Song s : stations) {
@@ -1532,10 +1501,58 @@ public class MainFragment extends BaseFloatFragment {
     }
 
 
+    /**
+     * 电台分类台列表拉取（原 navigateRadioTo 内联逻辑抽出复用）：
+     * 收藏/自定义分类纯本地，其余走网络；失败兜底读缓存 → 中国/热门再试种子
+     */
+    private List<Song> fetchRadioStations(String finalTag) {
+        List<Song> stations = null;
+        if (RadioBrowserApi.TAG_FAVORITE.equals(finalTag)) {
+            stations = RadioFavoriteManager.loadFavorites(requireContext());
+            if (stations == null) stations = new ArrayList<>();
+        } else if (RadioBrowserApi.TAG_HOT.equals(finalTag)) {
+            stations = RadioBrowserApi.fetchHot(50);
+        } else if ("中国".equals(finalTag)) {
+            stations = RadioBrowserApi.fetchByCountry("China", 50);
+        } else if (RadioBrowserApi.TAG_HK.equals(finalTag)) {
+            // 中国香港：社区库 countrycode=HK 分列收录，bycountry/China 查不到
+            stations = RadioBrowserApi.fetchHk(50);
+        } else if (RadioBrowserApi.TAG_TW.equals(finalTag)) {
+            // 中国台湾：社区库 countrycode=TW 分列收录
+            stations = RadioBrowserApi.fetchTw(50);
+        } else if (RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
+            // 自定义清单分类：本地读 Download/jingxin_radio.json，不走网络
+            stations = RadioBrowserApi.loadCustomStations(requireContext(), finalTag);
+        } else {
+            stations = RadioBrowserApi.fetchByTag(finalTag, 50);
+        }
+        // 目录失败兜底：读缓存 → 中国/热门再试种子（自定义分类纯本地，不走网络兜底）
+        if ((stations == null || stations.isEmpty())
+                && !RadioBrowserApi.TAG_FAVORITE.equals(finalTag)
+                && !RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
+            String cacheKey = RadioBrowserApi.TAG_HOT.equals(finalTag) ? "hot"
+                    : ("中国".equals(finalTag) ? "cn"
+                    : (RadioBrowserApi.TAG_HK.equals(finalTag) ? "hk"
+                    : (RadioBrowserApi.TAG_TW.equals(finalTag) ? "tw"
+                    : "tag_" + finalTag)));
+            String cached = RadioBrowserApi.readCache(requireContext(), cacheKey,
+                    24 * 60 * 60 * 1000L);
+            if (cached != null) {
+                stations = RadioBrowserApi.parseStationJson(cached);
+            }
+            if ((stations == null || stations.isEmpty())
+                    && ("热门".equals(finalTag) || "中国".equals(finalTag)
+                    || RadioBrowserApi.TAG_HK.equals(finalTag) || RadioBrowserApi.TAG_TW.equals(finalTag))) {
+                stations = RadioBrowserApi.loadSeed(requireContext());
+            }
+        }
+        return stations;
+    }
+
     private String extractBiliDisplayPath(String url) {
         if (url == null) return "B站收藏夹";
         if (url.startsWith("bili://folder/")) return "收藏夹";
-        if (url.startsWith("bili://video/")) return "歌单";
+        if (url.startsWith("bili://video/")) return "列表";
         return url;
     }
 
@@ -1783,6 +1800,172 @@ public class MainFragment extends BaseFloatFragment {
         return true;
     }
 
+    // ==================== 末级目录 → 新建歌单（长按目录卡） ====================
+
+    /**
+     * 长按末级目录卡：目录下全部歌曲新建为歌单，歌单名=目录名。
+     * 覆盖本地/云(WebDAV)/B站/电台四类目录；含子目录（非末级）或空目录不响应。
+     * 同名歌单已存在时，弹窗内提示并提供「并入」选项。
+     */
+    private boolean onDirectoryCardLongClick(BrowseItem item) {
+        if (!item.isDirectory || item.source == BrowseItem.SOURCE_PLAYLIST) return false;
+        final String dirName = item.name != null ? item.name.trim() : "";
+        if (dirName.isEmpty()) return false;
+        final Context ctx = requireContext();
+        executor.execute(() -> {
+            List<Song> songs = collectDirectorySongs(item, ctx);
+            runOnUi(() -> {
+                if (isActivityGone()) return;
+                // 非末级（含子目录）或空目录：长按不响应
+                if (songs == null || songs.isEmpty()) return;
+                showCreatePlaylistFromDirectoryDialog(dirName, songs);
+            });
+        });
+        return true;
+    }
+
+    /**
+     * 取目录下全部歌曲：全为歌曲（无子目录）才返回非空；含子目录/异常返回 null（视为非末级）
+     */
+    private List<Song> collectDirectorySongs(BrowseItem item, Context ctx) {
+        try {
+            if (item.source == Song.SOURCE_LOCAL) {
+                List<BrowseItem> level = LocalDirectoryScanner.buildLevel(allSongs, item.path);
+                List<Song> songs = new ArrayList<>();
+                for (BrowseItem bi : level) {
+                    if (bi.isDirectory) return null;
+                    if (bi.song != null) songs.add(bi.song);
+                }
+                return songs;
+            }
+            if (item.source == Song.SOURCE_WEBDAV) {
+                WebDavScanner scanner = new WebDavScanner(new WebDavConfig(ctx));
+                List<WebDavScanner.DavItem> davItems = scanner.listDirectory(item.url);
+                List<Song> songs = new ArrayList<>();
+                for (WebDavScanner.DavItem di : davItems) {
+                    if (di.isDirectory) return null;
+                    songs.add(WebDavScanner.davItemToSong(di, 0));
+                }
+                return songs;
+            }
+            if (item.source == Song.SOURCE_BILI) {
+                BiliConfig config = new BiliConfig(ctx);
+                if (item.biliBvid != null && !item.biliBvid.isEmpty()) {
+                    // 多P视频目录：分P列表即末级
+                    List<BiliApi.VideoPage> pages = BiliApi.getVideoPages(item.biliBvid, config);
+                    List<Song> songs = new ArrayList<>();
+                    if (pages != null) {
+                        String upperName = item.biliUpperName != null ? item.biliUpperName : "";
+                        String videoTitle = item.biliVideoTitle != null ? item.biliVideoTitle : "";
+                        for (BiliApi.VideoPage vp : pages) {
+                            String partTitle = (vp.part != null && !vp.part.isEmpty()
+                                    && !vp.part.equals(videoTitle)) ? vp.part
+                                    : (pages.size() > 1 ? videoTitle + " P" + vp.page : videoTitle);
+                            songs.add(Song.fromBili(item.biliBvid, partTitle, upperName,
+                                    vp.duration, item.biliCover, vp.cid, vp.page, videoTitle));
+                        }
+                    }
+                    return songs;
+                }
+                if (item.biliFolderId > 0) {
+                    // 收藏夹：内含多P视频（子目录）则非末级
+                    List<BiliApi.FavoriteItem> favs = BiliApi.getFavoriteItems(item.biliFolderId, config);
+                    List<Song> songs = new ArrayList<>();
+                    for (BiliApi.FavoriteItem fi : favs) {
+                        if (fi.pageCount > 1) return null;
+                        songs.add(Song.fromBili(fi.bvid, fi.title, fi.upperName, fi.duration, fi.cover));
+                    }
+                    return songs;
+                }
+                return null;
+            }
+            if (item.source == Song.SOURCE_RADIO) {
+                String tag = item.path != null && item.path.startsWith("radio://tag/")
+                        ? item.path.substring("radio://tag/".length()) : null;
+                // “个人”层内是分类目录（非末级）；其余分类=台列表
+                if (tag == null || tag.isEmpty() || RadioBrowserApi.CUSTOM_ROOT.equals(tag)) return null;
+                return fetchRadioStations(tag);
+            }
+        } catch (Exception e) {
+        }
+        return null;
+    }
+
+    /**
+     * 末级目录 → 新建/添加到歌单弹窗：标题=目录名。
+     * 列表 = 「创建歌单」+ 所有已有歌单 + 「取消」，点任一歌单即把本目录全部歌曲加入该歌单。
+     * 不做电台↔歌曲类型互斥过滤；「创建」遇同名歌单时并入同名，避免重名。
+     */
+    private void showCreatePlaylistFromDirectoryDialog(final String dirName, final List<Song> songs) {
+        final Context ctx = requireContext();
+        final List<com.jingxin.jingxinmusic.model.Playlist> playlists =
+                com.jingxin.jingxinmusic.util.PlaylistManager.loadAll(ctx);
+
+        float sf = playlistPopupScale(playlists.size() + 2);
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, dirName, sf);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+
+        // 创建歌单（同名已存在则并入同名，避免重名）
+        list.addView(buildPlaylistPanelItem(ctx, "创建歌单 · " + songs.size() + " 首",
+                false, false, sf, v -> {
+                    popup.dismiss();
+                    com.jingxin.jingxinmusic.model.Playlist same = null;
+                    for (com.jingxin.jingxinmusic.model.Playlist pl
+                            : com.jingxin.jingxinmusic.util.PlaylistManager.loadAll(ctx)) {
+                        if (dirName.equals(pl.name)) {
+                            same = pl;
+                            break;
+                        }
+                    }
+                    if (same != null) {
+                        int added = addSongsToPlaylist(ctx, same.id, songs);
+                        android.widget.Toast.makeText(ctx,
+                                added == 0 ? "同名歌单已存在，歌曲已全部在《" + dirName + "》中"
+                                        : "同名歌单已存在，已并入《" + dirName + "》，新增 " + added + " 首",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    com.jingxin.jingxinmusic.model.Playlist pl =
+                            com.jingxin.jingxinmusic.util.PlaylistManager.create(ctx, dirName);
+                    if (pl == null) {
+                        android.widget.Toast.makeText(ctx, "创建失败",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    addSongsToPlaylist(ctx, pl.id, songs);
+                    android.widget.Toast.makeText(ctx, "已创建《" + dirName + "》并加入 " + songs.size() + " 首",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                }));
+
+        // 已有歌单：点即把本目录歌曲加入
+        for (final com.jingxin.jingxinmusic.model.Playlist pl : playlists) {
+            list.addView(buildPlaylistPanelItem(ctx, pl.name, false, false, sf, v -> {
+                popup.dismiss();
+                int added = addSongsToPlaylist(ctx, pl.id, songs);
+                android.widget.Toast.makeText(ctx,
+                        added == 0 ? "《" + pl.name + "》中已包含这些歌曲"
+                                : "已添加 " + added + " 首到《" + pl.name + "》",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }));
+        }
+
+        list.addView(buildPlaylistPanelItem(ctx, "取消", false, false, sf, v -> popup.dismiss()));
+
+        equalizePlaylistItemWidth(list);
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+    }
+
+    /** 把一组歌曲写入歌单（去重由 addSong 处理），返回实际新增数量 */
+    private int addSongsToPlaylist(Context ctx, long playlistId, List<Song> songs) {
+        int added = 0;
+        for (Song s : songs) {
+            if (com.jingxin.jingxinmusic.util.PlaylistManager.addSong(ctx, playlistId, s)) added++;
+        }
+        return added;
+    }
+
     // ==================== 添加到歌单浮窗（完全套用播放页动效/装扮弹窗风格） ====================
     // 视觉规格唯一事实源同 PlayerFragment 选择类弹窗模板：贴左垂直居中、容器 pad10/20%黑/
     // 左直角右圆角 r16、标题 18sp 主题色、item 16sp/140dp 定宽胶囊/三态色（青色发光选中/
@@ -1829,7 +2012,7 @@ public class MainFragment extends BaseFloatFragment {
                 new android.graphics.drawable.Drawable[]{base, grad});
     }
 
-    /** 标准面板容器：左直角右圆角、pad10、含标题钉顶；昼 90% 浅白 / 夜 90% 黑底，标题色随日夜 */
+        /** 标准面板容器：左直角右圆角、pad10、含标题钉顶；昼 90% 浅白 / 夜 90% 黑底，标题色随日夜 */
     private android.widget.LinearLayout buildPlaylistPanelContainer(Context ctx, String titleText, float sf) {
         float density = getResources().getDisplayMetrics().density;
         android.widget.LinearLayout container = new android.widget.LinearLayout(ctx);
@@ -3714,6 +3897,19 @@ public class MainFragment extends BaseFloatFragment {
                 }
                 if (tvBrowsePath != null) tvBrowsePath.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(8f, pathBarH * 0.45f));
             }
+            // 歌单返回栏与本地路径栏同规格（高度/图标/字体随屏高缩放）
+            if (playlistBar != null) {
+                android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) playlistBar.getLayoutParams();
+                lp.height = pathBarH;
+                playlistBar.setLayoutParams(lp);
+                int pathIconSize = Math.max(20, (int) (pathBarH * 0.8f));
+                if (btnPlaylistBack != null) {
+                    android.widget.LinearLayout.LayoutParams lp2 = (android.widget.LinearLayout.LayoutParams) btnPlaylistBack.getLayoutParams();
+                    lp2.width = pathIconSize; lp2.height = pathIconSize;
+                    btnPlaylistBack.setLayoutParams(lp2);
+                }
+                if (tvPlaylistTitle != null) tvPlaylistTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(8f, pathBarH * 0.45f));
+            }
             if (etSearch != null) {
                 android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) etSearch.getLayoutParams();
                 lp.height = Math.max(28, (int) (height * 0.05f));
@@ -3806,8 +4002,8 @@ public class MainFragment extends BaseFloatFragment {
             }
             if (miniSongTitle != null) miniSongTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(14f * density, miniH * 0.24f));
             if (miniSongArtist != null) miniSongArtist.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(12f * density, miniH * 0.2f));
+            int pathBarH = Math.max((int)(56 * density), (int)(height * 0.08f));
             if (pathBar != null) {
-                int pathBarH = Math.max((int)(56 * density), (int)(height * 0.08f));
                 android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) pathBar.getLayoutParams();
                 lp.height = pathBarH;
                 pathBar.setLayoutParams(lp);
@@ -3828,6 +4024,19 @@ public class MainFragment extends BaseFloatFragment {
                     btnBiliSettings.setLayoutParams(lp2);
                 }
                 if (tvBrowsePath != null) tvBrowsePath.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(13f * density, pathBarH * 0.3f));
+            }
+            // 歌单返回栏与本地路径栏同规格（高度/图标/字体随屏高缩放）
+            if (playlistBar != null) {
+                android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) playlistBar.getLayoutParams();
+                lp.height = pathBarH;
+                playlistBar.setLayoutParams(lp);
+                int iconSize = Math.max((int)(20 * density), (int)(pathBarH * 0.7f));
+                if (btnPlaylistBack != null) {
+                    android.widget.LinearLayout.LayoutParams lp2 = (android.widget.LinearLayout.LayoutParams) btnPlaylistBack.getLayoutParams();
+                    lp2.width = iconSize; lp2.height = iconSize;
+                    btnPlaylistBack.setLayoutParams(lp2);
+                }
+                if (tvPlaylistTitle != null) tvPlaylistTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Math.max(13f * density, pathBarH * 0.3f));
             }
             if (searchBarContainer != null) {
                 int searchBarH = Math.max((int)(40 * density), (int)(height * 0.08f));

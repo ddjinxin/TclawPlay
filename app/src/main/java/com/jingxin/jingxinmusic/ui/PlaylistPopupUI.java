@@ -82,25 +82,23 @@ public final class PlaylistPopupUI {
                     refreshOption((OptionItem) c, night);
                 } else if (c instanceof TitleView) {
                     ((TextView) c).setTextColor(titleColor(night));
+                } else if (c instanceof ViewGroup) {
+                    refreshRows((ViewGroup) c, night); // 列表 / 输入卡按钮行 / Tab 行
                 } else if (c instanceof TextView) {
                     ((TextView) c).setTextColor(normalTextColor(night)); // 加载/空态/按钮等普通文本
-                } else if (c instanceof ScrollView) {
-                    ViewGroup sv = (ViewGroup) c;
-                    for (int j = 0; j < sv.getChildCount(); j++) {
-                        View l = sv.getChildAt(j);
-                        if (l instanceof LinearLayout) refreshRows((LinearLayout) l, night);
-                    }
-                } else if (c instanceof LinearLayout) {
-                    refreshRows((LinearLayout) c, night); // 输入卡按钮行
                 }
             }
         }
 
-        private void refreshRows(LinearLayout row, boolean night) {
+        private void refreshRows(ViewGroup row, boolean night) {
             for (int i = 0; i < row.getChildCount(); i++) {
                 View c = row.getChildAt(i);
                 if (c instanceof OptionItem) {
                     refreshOption((OptionItem) c, night);
+                } else if (c instanceof TabView) {
+                    styleTab((TabView) c, night, titleColor(night));
+                } else if (c instanceof ViewGroup) {
+                    refreshRows((ViewGroup) c, night);
                 } else if (c instanceof TextView) {
                     ((TextView) c).setTextColor(normalTextColor(night));
                 }
@@ -122,6 +120,16 @@ public final class PlaylistPopupUI {
         int state;
         OptionItem(Context ctx) { super(ctx); }
     }
+
+    /** 顶部 Tab 视图：代替标题，记录选中态与底部指示条，供换肤重绘 */
+    static final class TabView extends TextView {
+        boolean selected;
+        View line;
+        TabView(Context ctx) { super(ctx); }
+    }
+
+    /** Tab 点击回调 */
+    public interface TabListener { void onSelect(int index); }
 
     /** 选项三态：普通 / 选中（与标题同色） / 禁用 */
     public static final int STATE_NORMAL = 0;
@@ -150,6 +158,61 @@ public final class PlaylistPopupUI {
             item.setTextColor(normalTextColor(night));
         }
         item.setBackground(bg);
+    }
+
+    /** Tab 样式：选中=标题同色文字+底部指示条，未选=普通文本色（随日夜重绘） */
+    static void styleTab(TabView tab, boolean night, int accent) {
+        tab.setTextColor(tab.selected ? accent : normalTextColor(night));
+        if (tab.line != null) {
+            GradientDrawable lg = new GradientDrawable();
+            lg.setCornerRadius(tab.line.getLayoutParams().height / 2f);
+            lg.setColor(tab.selected ? accent : Color.TRANSPARENT);
+            tab.line.setBackground(lg);
+        }
+    }
+
+    /**
+     * 顶部 Tab 行（代替弹窗标题）：双页签，选中态沿用标题色 + 底部指示条，点击回调切页
+     */
+    public static LinearLayout tabBar(Context ctx, String[] labels, int selected, float sf, boolean night,
+                                      TabListener listener) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int accent = titleColor(night);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        for (int i = 0; i < labels.length; i++) {
+            TabView tab = new TabView(ctx);
+            tab.selected = i == selected;
+            tab.setText(labels[i]);
+            tab.setSingleLine(true);
+            tab.setGravity(Gravity.CENTER);
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * density * sf);
+            tab.setPadding((int) (20 * density * sf), (int) (2 * density * sf),
+                    (int) (20 * density * sf), (int) (8 * density * sf));
+            tab.setFocusable(true);
+            CompatUtil.setForegroundCompat(tab, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+
+            LinearLayout column = new LinearLayout(ctx);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.addView(tab, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            View line = new View(ctx);
+            tab.line = line;
+            column.addView(line, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Math.max(2, (int) (2 * density * sf))));
+            styleTab(tab, night, accent);
+
+            final int pick = i;
+            tab.setOnClickListener(v -> { if (listener != null) listener.onSelect(pick); });
+
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            colLp.setMargins((int) (4 * density * sf), 0, (int) (4 * density * sf), (int) (10 * density * sf));
+            row.addView(column, colLp);
+        }
+        return row;
     }
 
     // ==================== 对外入口 ====================
@@ -303,13 +366,6 @@ public final class PlaylistPopupUI {
     public static LinearLayout container(Context ctx, String titleText, float sf, boolean night,
                                          int titleColor) {
         float density = ctx.getResources().getDisplayMetrics().density;
-        LinearLayout container = new LinearLayout(ctx);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(
-                (int) (10 * density * sf), (int) (10 * density * sf),
-                (int) (10 * density * sf), (int) (10 * density * sf));
-        container.setBackground(background(density, sf, night));
-
         TitleView title = new TitleView(ctx);
         title.setText(titleText);
         title.setTextColor(titleColor);
@@ -317,10 +373,23 @@ public final class PlaylistPopupUI {
         title.setGravity(Gravity.CENTER);
         title.setSingleLine(true);
         title.setPadding(0, 0, 0, (int) (12 * density * sf));
-        container.addView(title);
+        return containerWithHeader(ctx, title, sf, night);
+    }
 
-        title.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        container.setMinimumWidth(title.getMeasuredWidth() + (int) (20 * density * sf));
+    /** 面板容器（自定义头部：标题或顶部 Tab 行）：左直角右圆角、pad10、头部钉顶 */
+    public static LinearLayout containerWithHeader(Context ctx, View header, float sf, boolean night) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout container = new LinearLayout(ctx);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(
+                (int) (10 * density * sf), (int) (10 * density * sf),
+                (int) (10 * density * sf), (int) (10 * density * sf));
+        container.setBackground(background(density, sf, night));
+        container.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        header.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        container.setMinimumWidth(header.getMeasuredWidth() + (int) (20 * density * sf));
         return container;
     }
 

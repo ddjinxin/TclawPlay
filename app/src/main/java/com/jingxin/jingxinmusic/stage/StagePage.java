@@ -94,7 +94,7 @@ public abstract class StagePage {
         void playPrevious();
         void playNext();
         void togglePlayOrder();
-        void showHistoryDialog();
+        void showHistoryDialog(); // 历史键：统一「当前播放 / 播放历史」弹窗（默认落在当前播放）
         void toggleFavorite();
         void saveBiliOffline();
         void showSpectrumPicker(View anchor);
@@ -111,8 +111,6 @@ public abstract class StagePage {
     default void openLyricEffectRemembered() {}
         /** 长按页面空白区：添加到歌单（播放页公共弹窗，默认空实现） */
         default void addToPlaylist() {}
-        /** 页面下滑手势：弹出当前播放列表（默认空实现） */
-        default void showQueuePopup() {}
         // 进度条拖动（旧页 onSeek* 三回调：start暂停自动隐藏/to执行seek/stop恢复计时）
         void onSeekStart();
         void onSeekTo(int positionMs);
