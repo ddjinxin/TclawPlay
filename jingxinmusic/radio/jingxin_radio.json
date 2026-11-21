@@ -1341,5 +1341,12 @@
     "category": "音乐",
     "stream": "https://satellitepull.cnr.cn/live/wx32qhjtyygb/playlist.m3u8",
     "codec": "HLS"
+  },
+  {
+    "name": "凤凰卫视中文台",
+    "category": "港澳",
+    "stream": "http://playtv-live.ifeng.com/live/06OLEGEGM4G_audio.m3u8",
+    "codec": "AAC 128k",
+    "favicon": "https://y1.ifengimg.com/index/72x72_2520ifeng.png"
   }
 ]

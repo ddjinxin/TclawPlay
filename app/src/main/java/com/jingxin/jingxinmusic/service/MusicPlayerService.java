@@ -42,6 +42,7 @@ import com.jingxin.jingxinmusic.util.AudioEffectManager;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
 import com.jingxin.jingxinmusic.util.CompatUtil;
+import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.FileUtil;
 import com.jingxin.jingxinmusic.util.FavoriteManager;
 import com.jingxin.jingxinmusic.util.HistoryManager;
@@ -196,6 +197,9 @@ public class MusicPlayerService extends Service {
     // 冷启动队列恢复中标志（外部 play 命令触发恢复上次记忆），防重复恢复竞态
     private volatile boolean restoringQueue = false;
 
+    // 电台被动延迟测量：playRadioSong 开始时刻，STATE_READY 时结算存 RadioMetricsStore
+    private volatile long radioReadyT0 = 0L;
+
     // ========== PendingIntent 工厂方法 ==========
 
     private PendingIntent createActionIntent(String action, int requestCode) {
@@ -291,6 +295,22 @@ public class MusicPlayerService extends Service {
                 // WebDAV歌曲初始duration=0，需要在这里用ExoPlayer的真实值更新
                 if (playbackState == Player.STATE_READY) {
                     Song currentSong = getCurrentSong();
+                    // 电台被动延迟测量：结算 prepare→READY 耗时；未测过响度的台顺带启动采样
+                    if (currentSong != null && currentSong.sourceType == Song.SOURCE_RADIO
+                            && radioReadyT0 > 0) {
+                        long delay = SystemClock.elapsedRealtime() - radioReadyT0;
+                        radioReadyT0 = 0;
+                        if (delay > 0 && delay < 60_000 && currentSong.filePath != null
+                                && currentSong.filePath.startsWith("radio://")) {
+                            final String uuid = currentSong.filePath.substring(7);
+                            RadioMetricsStore store = RadioMetricsStore.get(MusicPlayerService.this);
+                            store.recordDelay(uuid, (int) delay);
+                            if (store.getLoud(uuid) == null && exoPlayer != null) {
+                                store.startLoudnessSampling(exoPlayer.getAudioSessionId(), uuid,
+                                        () -> isCurrentRadio(uuid));
+                            }
+                        }
+                    }
                     if (currentSong != null && exoPlayer != null) {
                         long realDuration = exoPlayer.getDuration();
                         if (realDuration != C.TIME_UNSET && realDuration > 0 && currentSong.duration != realDuration) {
@@ -827,6 +847,7 @@ public class MusicPlayerService extends Service {
             Log.e(TAG, "歌曲信息无效");
             return;
         }
+        radioReadyT0 = 0; // 每次切歌重置被动延迟测量计时（防旧值污染下一次电台 READY）
 
         // 边界保护：position 可能来自 allSongs 索引，超出 playlist 范围
         if (position < 0 || position >= playlist.size()) {
@@ -966,7 +987,8 @@ public class MusicPlayerService extends Service {
      * - 开关开启且为本地歌曲 → 查标签/扫描得增益：
      *   正增益走 LoudnessEnhancer（setVolume 上限 1.0 升不了音量），
      *   负增益直接 setVolume 缩小（比效果器少一层处理，音质无损）
-     * - 网络流（B站/WebDAV）不做（扫描成本高且流地址会变）
+     * - 电台 → 查 RadioMetricsStore 本地响度库（首次播放采样、二次起均衡）
+     * - 其余网络流（B站/WebDAV）不做（扫描成本高且流地址会变）
      */
     private void applyVolumeNormalize(Song song) {
         currentGainDb = 0f;
@@ -975,10 +997,14 @@ public class MusicPlayerService extends Service {
             applyPlayerVolume(1f);
             return;
         }
-        // 仅本地文件（content URI 无法直接读标签/扫描）
         String path = song != null ? song.filePath : null;
+        if (path != null && path.startsWith("radio://")) {
+            applyRadioNormalize(path.substring(7));
+            return;
+        }
+        // 仅本地文件（content URI 无法直接读标签/扫描）
         if (path == null || path.startsWith("http") || path.startsWith("content://")
-                || path.startsWith("bili://") || path.startsWith("radio://")) {
+                || path.startsWith("bili://")) {
             if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(0f);
             applyPlayerVolume(1f);
             return;
@@ -1005,6 +1031,43 @@ public class MusicPlayerService extends Service {
                 applyPlayerVolume(1f);
             }
         }));
+    }
+
+    /**
+     * 电台响度均衡（④）：增益 = 目标中位响度 − 本台实测响度，clamp ±8dB、正增益上限 +6dB。
+     * 本台未采样或全库样本 <3 台时不启（保持 1.0/0dB，样本在首次播放时顺带采）。
+     */
+    private void applyRadioNormalize(String uuid) {
+        float gainDb = 0f;
+        try {
+            RadioMetricsStore store = RadioMetricsStore.get(this);
+            Float loud = store.getLoud(uuid);
+            Float target = store.medianTargetLoudDb();
+            if (loud != null && target != null) {
+                gainDb = Math.max(-8f, Math.min(6f, target - loud));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "电台响度均衡查询失败: " + e.getMessage());
+        }
+        currentGainDb = gainDb;
+        if (gainDb > 0f) {
+            applyPlayerVolume(1f);
+            if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(gainDb);
+        } else if (gainDb < 0f) {
+            if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(0f);
+            applyPlayerVolume((float) Math.pow(10, gainDb / 20f));
+        } else {
+            if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(0f);
+            applyPlayerVolume(1f);
+        }
+        if (gainDb != 0f) Log.i(TAG, "电台响度均衡 uuid=" + uuid + " gain=" + gainDb + "dB");
+    }
+
+    /** 电台采样守卫：当前播放台是否仍为该 uuid（切台后丢弃采样数据） */
+    private boolean isCurrentRadio(String uuid) {
+        Song cur = getCurrentSong();
+        return cur != null && cur.sourceType == Song.SOURCE_RADIO && cur.filePath != null
+                && cur.filePath.equals("radio://" + uuid);
     }
 
     /**
@@ -1102,6 +1165,7 @@ public class MusicPlayerService extends Service {
             handlePlaybackError(song);
             return;
         }
+        radioReadyT0 = SystemClock.elapsedRealtime(); // ②被动延迟测量计时起点
         try {
             releaseFallbackPlayer();
             isFallbackMode = false;

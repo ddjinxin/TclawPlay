@@ -58,6 +58,8 @@ import com.jingxin.jingxinmusic.util.LocalDirectoryScanner;
 import com.jingxin.jingxinmusic.util.MusicScanner;
 import com.jingxin.jingxinmusic.util.RadioBrowserApi;
 import com.jingxin.jingxinmusic.util.RadioFavoriteManager;
+import com.jingxin.jingxinmusic.util.RadioMetricsStore;
+import com.jingxin.jingxinmusic.util.RadioStreamProber;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.util.UpdateHelper;
 import com.jingxin.jingxinmusic.util.WebDavConfig;
@@ -534,7 +536,8 @@ public class MainFragment extends BaseFloatFragment {
                 } else if (currentTab == 3 && item.source == com.jingxin.jingxinmusic.model.BrowseItem.SOURCE_PLAYLIST) {
                     onPlaylistCardClick(item);
                 } else if (currentTab == 4 && item.path != null && item.path.startsWith("radio://tag/")) {
-                    navigateRadioTo(item.name);
+                    // 统一从 path 解 tag（地区目录卡显示名带台数，不能直接用 name）
+                    navigateRadioTo(item.path.substring("radio://tag/".length()));
                 }
             } else {
                 playFromBrowse(item);
@@ -1406,14 +1409,38 @@ public class MainFragment extends BaseFloatFragment {
 
     /** 根层：分类目录网格（热门/中国/新闻/.../收藏） */
     private void loadRadioItems() {
-        navigateRadioTo(null);
+        // 恢复离开时所在的分类/地区层级（播放页返回、切Tab重进都适用）；
+        // 无记录（首次进入）回根层。存 prefs 而非内存：navigateToPlayer 后 MainFragment 可能被重建。
+        android.content.SharedPreferences prefs = requireContext()
+                .getSharedPreferences("last_played", Context.MODE_PRIVATE);
+        String saved = prefs.getString("radio_nav_tag", null);
+        navigateRadioTo(saved != null ? saved : radioCurrentTag);
     }
 
     /**
      * 进入分类：tag=null 显示根分类层，否则拉取该分类台列表
      */
     private void navigateRadioTo(String tag) {
+        // 历史导航标签迁移：中国→中国内地、港澳/台湾/香港→港澳台；旧“中国/xx”→新前缀
+        if (RadioBrowserApi.TAG_CN_LEGACY.equals(tag)) {
+            tag = RadioBrowserApi.TAG_CN;
+        } else if (RadioBrowserApi.TAG_HK.equals(tag) || RadioBrowserApi.REGION_HKMO.equals(tag)
+                || RadioBrowserApi.TAG_TW.equals(tag)) {
+            tag = RadioBrowserApi.TAG_HKTW;
+        } else if ((RadioBrowserApi.CN_PREFIX_LEGACY + RadioBrowserApi.REGION_HKMO).equals(tag)
+                || (RadioBrowserApi.CN_PREFIX_LEGACY + RadioBrowserApi.REGION_TW).equals(tag)) {
+            tag = RadioBrowserApi.TAG_HKTW;
+        } else if (tag != null && tag.startsWith(RadioBrowserApi.CN_PREFIX_LEGACY)) {
+            tag = RadioBrowserApi.CN_PREFIX + tag.substring(RadioBrowserApi.CN_PREFIX_LEGACY.length());
+        }
         radioCurrentTag = tag;
+        // 记住当前层级：切Tab/进播放页后回来能回到所在目录（""表示根层）
+        try {
+            if (isAdded()) {
+                requireContext().getSharedPreferences("last_played", Context.MODE_PRIVATE)
+                        .edit().putString("radio_nav_tag", tag == null ? "" : tag).apply();
+            }
+        } catch (Exception ignored) {}
         if (tag == null) {
             // 根层：目录卡片（分类）
             List<BrowseItem> items = new ArrayList<>();
@@ -1438,6 +1465,13 @@ public class MainFragment extends BaseFloatFragment {
             return;
         }
 
+        // 中国内地区：按地区（省/其他）分目录，港澳台为独立一级目录，进入地区后列全量
+        if (RadioBrowserApi.TAG_CN.equals(tag)) { showChinaRegionDir(); return; }
+        if (tag.startsWith(RadioBrowserApi.CN_PREFIX)) {
+            showChinaRegionStations(tag.substring(RadioBrowserApi.CN_PREFIX.length()), tag);
+            return;
+        }
+
         // "个人"层：文档内分类目录卡（本地解析，同步显示）
         if (RadioBrowserApi.CUSTOM_ROOT.equals(tag)) {
             List<BrowseItem> catItems = new ArrayList<>();
@@ -1457,19 +1491,37 @@ public class MainFragment extends BaseFloatFragment {
             return;
         }
 
-        // 分类层：loading → 拉取台列表
+        // 分类层：有进程内缓存直接还原（播放页返回/切 Tab 重进秒开），否则 loading → 拉取台列表
         pathBar.setVisibility(View.VISIBLE);
         btnWebDavSettings.setVisibility(View.GONE);
         btnBiliSettings.setVisibility(View.GONE);
         tvBrowsePath.setText(RadioBrowserApi.isCustomCategory(requireContext(), tag)
                 ? "/ " + RadioBrowserApi.CUSTOM_ROOT + " / " + tag : "/ " + tag);
         webdavSetupArea.setVisibility(View.GONE);
+
+        final String finalTag = tag;
+        List<Song> memStations = RadioBrowserApi.memStations(finalTag);
+        if (memStations != null) {
+            List<BrowseItem> memItems = new ArrayList<>();
+            for (Song s : memStations) memItems.add(BrowseItem.radioStation(s));
+            browseLoading.setVisibility(View.GONE);
+            rvBrowse.setVisibility(View.VISIBLE);
+            browseAdapter.setItems(memItems);
+            lastLoadedBiliUrl = null;
+            updateCountText();
+            maybeProbeRadioStations(finalTag, memStations);
+            return;
+        }
+
         rvBrowse.setVisibility(View.GONE);
         browseLoading.setVisibility(View.VISIBLE);
 
-        final String finalTag = tag;
         executor.execute(() -> {
             List<Song> stations = fetchRadioStations(finalTag);
+            // 网络拉取成功：写进程内缓存，供播放页返回/切 Tab 重进秒开
+            if (stations != null && !stations.isEmpty()) {
+                RadioBrowserApi.putMemStations(requireContext(), finalTag, stations);
+            }
             List<BrowseItem> browseItems = new ArrayList<>();
             if (stations != null) {
                 for (Song s : stations) {
@@ -1486,11 +1538,122 @@ public class MainFragment extends BaseFloatFragment {
                 if (browseItems.isEmpty()) {
                     // 收藏为空或加载失败：保留在当前层，计数文本显示 0 个电台
                 }
+                // ③电台智能测速：首屏未测台主动探测，完成后按实测延迟重排
+                maybeProbeRadioStations(finalTag, stations);
+            });
+        });
+    }
+
+    /**
+     * ③电台智能测速：设置开启且 WiFi 时，对当前分类前 20 台中未测的发起首包探测；
+     * 完成后按实测延迟重排（未测保持原序在后）。收藏/个人自定义分类不主动探测只重排已有数据。
+     */
+    private void maybeProbeRadioStations(String tag, List<Song> stations) {
+        if (stations == null || stations.isEmpty()) return;
+        android.content.SharedPreferences prefs = requireContext()
+                .getSharedPreferences(SettingsFragment.PREFS_NAME, android.content.Context.MODE_PRIVATE);
+        boolean probeOn = prefs.getBoolean(SettingsFragment.KEY_RADIO_PROBE, false)
+                && RadioStreamProber.isWifi(requireContext())
+                && !RadioBrowserApi.TAG_FAVORITE.equals(tag)
+                && !RadioBrowserApi.isCustomCategory(requireContext(), tag);
+        resortRadioByDelay(tag, stations); // 先按已有数据（播过/历史探测）重排
+        if (!probeOn) return;
+        RadioMetricsStore store = RadioMetricsStore.get(requireContext());
+        List<Song> toProbe = new ArrayList<>();
+        for (Song s : stations) {
+            String uuid = s.filePath != null && s.filePath.startsWith("radio://")
+                    ? s.filePath.substring(7) : "";
+            if (uuid.isEmpty()) continue;
+            if (store.getDelay(uuid) == null) toProbe.add(s);
+            if (toProbe.size() >= 20) break; // 只测首屏约 20 台
+        }
+        if (toProbe.isEmpty()) return;
+        RadioStreamProber.probeAll(requireContext(), toProbe, results ->
+                runOnUi(() -> resortRadioByDelay(tag, stations)));
+    }
+
+    /** 按实测延迟升序重排当前分类（未测/失败保持原相对序排在已测之后），仍在该分类才刷新 */
+    private void resortRadioByDelay(String tag, List<Song> stations) {
+        if (!tag.equals(radioCurrentTag) || stations == null || stations.isEmpty()) return;
+        RadioMetricsStore store = RadioMetricsStore.get(requireContext());
+        List<Song> sorted = new ArrayList<>(stations);
+        java.util.Collections.sort(sorted, (a, b) -> {
+            Integer da = delayOf(store, a), db = delayOf(store, b);
+            if (da == null && db == null) return 0;
+            if (da == null) return 1;
+            if (db == null) return -1;
+            return Integer.compare(da, db);
+        });
+        if (sorted.equals(stations)) return; // 顺序无变化不重刷
+        List<BrowseItem> items = new ArrayList<>();
+        for (Song s : sorted) items.add(BrowseItem.radioStation(s));
+        browseAdapter.setItems(items);
+        updateCountText();
+    }
+
+    private static Integer delayOf(RadioMetricsStore store, Song s) {
+        return s.filePath != null && s.filePath.startsWith("radio://")
+                ? store.getDelay(s.filePath.substring(7)) : null;
+    }
+
+    /** 中国内地区一级：按地区分组展示目录（省/其他，港澳台已独立一级） */
+    private void showChinaRegionDir() {
+        pathBar.setVisibility(View.VISIBLE);
+        tvBrowsePath.setText("/ " + RadioBrowserApi.TAG_CN);
+        btnWebDavSettings.setVisibility(View.GONE);
+        btnBiliSettings.setVisibility(View.GONE);
+        webdavSetupArea.setVisibility(View.GONE);
+        rvBrowse.setVisibility(View.GONE);
+        browseLoading.setVisibility(View.VISIBLE);
+        executor.execute(() -> {
+            java.util.LinkedHashMap<String, List<Song>> groups =
+                    RadioBrowserApi.fetchChinaRegions(requireContext());
+            List<BrowseItem> items = new ArrayList<>();
+            for (java.util.Map.Entry<String, List<Song>> e : groups.entrySet()) {
+                items.add(BrowseItem.radioRegionCard(e.getKey(), e.getValue().size()));
+            }
+            runOnUi(() -> {
+                if (!RadioBrowserApi.TAG_CN.equals(radioCurrentTag)) return; // 加载期间已离开
+                browseLoading.setVisibility(View.GONE);
+                rvBrowse.setVisibility(View.VISIBLE);
+                browseAdapter.setItems(items);
+                lastLoadedBiliUrl = null;
+                updateCountText();
+            });
+        });
+    }
+
+    /** 中国区二级：展示某地区全部台（不限量），复用探测/重排逻辑 */
+    private void showChinaRegionStations(String region, String tag) {
+        pathBar.setVisibility(View.VISIBLE);
+        tvBrowsePath.setText("/ " + RadioBrowserApi.TAG_CN + " / " + region);
+        btnWebDavSettings.setVisibility(View.GONE);
+        btnBiliSettings.setVisibility(View.GONE);
+        webdavSetupArea.setVisibility(View.GONE);
+        rvBrowse.setVisibility(View.GONE);
+        browseLoading.setVisibility(View.VISIBLE);
+        executor.execute(() -> {
+            List<Song> stations = RadioBrowserApi.chinaRegionSongs(requireContext(), region);
+            List<BrowseItem> items = new ArrayList<>();
+            for (Song s : stations) items.add(BrowseItem.radioStation(s));
+            runOnUi(() -> {
+                if (isActivityGone() || !tag.equals(radioCurrentTag)) return;
+                browseLoading.setVisibility(View.GONE);
+                rvBrowse.setVisibility(View.VISIBLE);
+                browseAdapter.setItems(items);
+                lastLoadedBiliUrl = null;
+                updateCountText();
+                maybeProbeRadioStations(tag, stations);
             });
         });
     }
 
     private void navigateRadioBack() {
+        // 中国地区层 → 中国地区目录层
+        if (radioCurrentTag != null && radioCurrentTag.startsWith(RadioBrowserApi.CN_PREFIX)) {
+            navigateRadioTo(RadioBrowserApi.TAG_CN);
+            return;
+        }
         // 自定义分类层（个人内部）：先回"个人"分类层，再回根层
         if (radioCurrentTag != null
                 && RadioBrowserApi.isCustomCategory(requireContext(), radioCurrentTag)) {
@@ -1512,14 +1675,11 @@ public class MainFragment extends BaseFloatFragment {
             if (stations == null) stations = new ArrayList<>();
         } else if (RadioBrowserApi.TAG_HOT.equals(finalTag)) {
             stations = RadioBrowserApi.fetchHot(50);
-        } else if ("中国".equals(finalTag)) {
+        } else if (RadioBrowserApi.TAG_CN.equals(finalTag)) {
             stations = RadioBrowserApi.fetchByCountry("China", 50);
-        } else if (RadioBrowserApi.TAG_HK.equals(finalTag)) {
-            // 中国香港：社区库 countrycode=HK 分列收录，bycountry/China 查不到
-            stations = RadioBrowserApi.fetchHk(50);
-        } else if (RadioBrowserApi.TAG_TW.equals(finalTag)) {
-            // 中国台湾：社区库 countrycode=TW 分列收录
-            stations = RadioBrowserApi.fetchTw(50);
+        } else if (RadioBrowserApi.TAG_HKTW.equals(finalTag)) {
+            // 一级“港澳台”：香港30 + 台湾15 + 澳门5，各自按票数排名取头部
+            stations = RadioBrowserApi.fetchHktwTop(requireContext());
         } else if (RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
             // 自定义清单分类：本地读 Download/jingxin_radio.json，不走网络
             stations = RadioBrowserApi.loadCustomStations(requireContext(), finalTag);
@@ -1531,18 +1691,14 @@ public class MainFragment extends BaseFloatFragment {
                 && !RadioBrowserApi.TAG_FAVORITE.equals(finalTag)
                 && !RadioBrowserApi.isCustomCategory(requireContext(), finalTag)) {
             String cacheKey = RadioBrowserApi.TAG_HOT.equals(finalTag) ? "hot"
-                    : ("中国".equals(finalTag) ? "cn"
-                    : (RadioBrowserApi.TAG_HK.equals(finalTag) ? "hk"
-                    : (RadioBrowserApi.TAG_TW.equals(finalTag) ? "tw"
-                    : "tag_" + finalTag)));
+                    : (RadioBrowserApi.TAG_CN.equals(finalTag) ? "cn" : "tag_" + finalTag);
             String cached = RadioBrowserApi.readCache(requireContext(), cacheKey,
                     24 * 60 * 60 * 1000L);
             if (cached != null) {
                 stations = RadioBrowserApi.parseStationJson(cached);
             }
             if ((stations == null || stations.isEmpty())
-                    && ("热门".equals(finalTag) || "中国".equals(finalTag)
-                    || RadioBrowserApi.TAG_HK.equals(finalTag) || RadioBrowserApi.TAG_TW.equals(finalTag))) {
+                    && ("热门".equals(finalTag) || RadioBrowserApi.TAG_CN.equals(finalTag))) {
                 stations = RadioBrowserApi.loadSeed(requireContext());
             }
         }
@@ -1882,8 +2038,14 @@ public class MainFragment extends BaseFloatFragment {
             if (item.source == Song.SOURCE_RADIO) {
                 String tag = item.path != null && item.path.startsWith("radio://tag/")
                         ? item.path.substring("radio://tag/".length()) : null;
-                // “个人”层内是分类目录（非末级）；其余分类=台列表
-                if (tag == null || tag.isEmpty() || RadioBrowserApi.CUSTOM_ROOT.equals(tag)) return null;
+                // “个人”层/中国地区目录层是目录（非末级）；其余分类/地区=台列表
+                if (tag == null || tag.isEmpty() || RadioBrowserApi.CUSTOM_ROOT.equals(tag)
+                        || RadioBrowserApi.TAG_CN.equals(tag)) return null;
+                if (tag.startsWith(RadioBrowserApi.CN_PREFIX)) {
+                    List<Song> regionSongs = RadioBrowserApi.chinaRegionSongs(requireContext(),
+                            tag.substring(RadioBrowserApi.CN_PREFIX.length()));
+                    return regionSongs.isEmpty() ? null : regionSongs;
+                }
                 return fetchRadioStations(tag);
             }
         } catch (Exception e) {

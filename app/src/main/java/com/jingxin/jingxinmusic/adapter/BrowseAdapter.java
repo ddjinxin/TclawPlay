@@ -3,6 +3,9 @@ package com.jingxin.jingxinmusic.adapter;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 
 import com.jingxin.jingxinmusic.util.BitmapUtil;
 import com.jingxin.jingxinmusic.util.CoverLoader;
@@ -25,6 +28,7 @@ import com.jingxin.jingxinmusic.ui.FolderCoverView;
 import com.jingxin.jingxinmusic.ui.SquareImageView;
 import com.jingxin.jingxinmusic.util.CoverFetcher;
 import com.jingxin.jingxinmusic.util.RadioBrowserApi;
+import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.util.WebDavScanner;
 
@@ -170,6 +174,9 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         // 名称字号：按屏高×2.5%，下限=12sp等效像素
         initItemFontSize();
         holder.tvName.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, itemNamePx);
+
+        // 电台徽标行：音质分档（①）+ 延迟红绿灯（②），非电台卡隐藏
+        bindRadioBadges(holder, item);
 
         // 图片
         if (item.isDirectory) {
@@ -321,6 +328,49 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         float ratio = isLandscape ? 0.025f : 0.02f;
         itemNamePx = screenHeight * ratio;
         itemFontSizeInited = true;
+    }
+
+    /**
+     * 电台卡徽标行：无损(青)/HQ(绿)/低质(暗红) + 起播延迟灯（绿快/橙中/红慢）。
+     * 无任何徽标信息时隐藏行，不占卡片高度；LED 纯色呼应全局视觉。
+     */
+    private void bindRadioBadges(ViewHolder holder, BrowseItem item) {
+        if (!(item.source == Song.SOURCE_RADIO && item.song != null && item.song.filePath != null
+                && item.song.filePath.startsWith("radio://"))) {
+            holder.tvBadges.setVisibility(View.GONE);
+            return;
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        // ① 音质徽标：从 album 现成备注（"MP3 128k"）即席解析，零迁移覆盖全数据路径
+        int tier = RadioBrowserApi.qualityTierFromLabel(item.song.album);
+        if (tier == RadioBrowserApi.TIER_LOSSLESS) appendBadge(sb, "无损", 0xFF00E5FF);
+        else if (tier == RadioBrowserApi.TIER_HQ) appendBadge(sb, "HQ", 0xFF00E676);
+        else if (tier == RadioBrowserApi.TIER_LOW) appendBadge(sb, "低质", 0xFFFF5252);
+        // ② 延迟红绿灯：实测起播毫秒（未测不显示，播过/探测过才有）
+        Integer delay = context != null ? RadioMetricsStore.get(context).getDelay(
+                item.song.filePath.substring(7)) : null;
+        if (delay != null) {
+            float sec = delay / 1000f;
+            String txt = sec < 10f ? String.format("%.1fs", sec) : Math.round(sec) + "s";
+            int color = delay < 1200 ? 0xFF00E676 : (delay < 4000 ? 0xFFFFB300 : 0xFFFF3D00);
+            if (sb.length() > 0) sb.append(" · ");
+            appendBadge(sb, txt, color);
+        }
+        if (sb.length() == 0) {
+            holder.tvBadges.setVisibility(View.GONE);
+            return;
+        }
+        holder.tvBadges.setVisibility(View.VISIBLE);
+        holder.tvBadges.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, itemNamePx * 0.72f);
+        holder.tvBadges.setText(sb);
+    }
+
+    /** 追加一枚彩色徽标（色值已含 alpha，日夜同色：LED 发光色在两种背景下均可读） */
+    private static void appendBadge(SpannableStringBuilder sb, String text, int color) {
+        int start = sb.length();
+        sb.append(text);
+        sb.setSpan(new ForegroundColorSpan(color), start, sb.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private void loadCover(ViewHolder holder, BrowseItem item) {
@@ -942,12 +992,14 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         SquareImageView ivCover;
         FolderCoverView ivFolderCover;
         TextView tvName;
+        TextView tvBadges;
 
         ViewHolder(View view) {
             super(view);
             ivCover = view.findViewById(R.id.iv_cover);
             ivFolderCover = view.findViewById(R.id.iv_folder_cover);
             tvName = view.findViewById(R.id.tv_name);
+            tvBadges = view.findViewById(R.id.tv_badges);
         }
     }
 }

@@ -35,4 +35,16 @@
         android:layout_marginTop="4dp"
         android:layout_marginBottom="2dp" />
 
+    <!-- 电台徽标行（音质分档 + 延迟红绿灯，电台卡专用；字号由代码按屏高缩放） -->
+    <TextView
+        android:id="@+id/tv_badges"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textSize="9sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:layout_marginBottom="2dp"
+        android:visibility="gone" />
+
 </LinearLayout>

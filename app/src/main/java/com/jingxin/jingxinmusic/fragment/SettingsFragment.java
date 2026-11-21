@@ -27,6 +27,7 @@ import androidx.appcompat.widget.SwitchCompat;
 
 import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.util.MusicScanner;
+import com.jingxin.jingxinmusic.util.RadioStreamProber;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.util.ThemeHelper;
 import com.jingxin.jingxinmusic.view.DynamicBgView;
@@ -46,6 +47,8 @@ public class SettingsFragment extends BaseFloatFragment {
     public static final String KEY_BG_SKIN = "bg_skin";
     public static final String KEY_AUDIO_EFFECT_PRESET = "audio_effect_preset";
     public static final String KEY_VOLUME_NORMALIZE = "volume_normalize";
+    /** ③电台智能测速：进入分类时主动探测首屏台首包延迟（仅 WiFi，默认关） */
+    public static final String KEY_RADIO_PROBE = "radio_probe";
     public static final String KEY_BOOT_AUTO_START = "boot_auto_start";
     public static final String KEY_AUTO_HIDE_CONTROLS_SECONDS = "auto_hide_controls_seconds";
     /** 自动隐藏播放栏：不隐藏 */
@@ -79,10 +82,10 @@ public class SettingsFragment extends BaseFloatFragment {
     private ImageView btnHelp;
     private TextView[] styleTabs = new TextView[4];
     private int currentStyleIndex = 0;
-    private SwitchCompat switchNight, switchFloat, switchSpectrum, switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchAutoTheme, switchVolumeNormalize, switchBootAutoStart, switchLyricFollowCover;
+    private SwitchCompat switchNight, switchFloat, switchSpectrum, switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchAutoTheme, switchVolumeNormalize, switchBootAutoStart, switchLyricFollowCover, switchRadioProbe;
     /** 缓存清理勾选框（纳入清理的范围，默认全勾） */
     private android.widget.CheckBox cbClearMusic, cbClearCover, cbClearLyric;
-    private TextView tvNightTitle, tvStyleTitle, tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvLyricTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle, tvAutoThemeTitle, tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvLyricFollowTitle, tvClearCacheTitle;
+    private TextView tvNightTitle, tvStyleTitle, tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvLyricTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle, tvAutoThemeTitle, tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle, tvRadioProbeDesc;
     private TextView tvNightDesc, tvStyleDesc, tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvLyricDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc, tvAutoThemeDesc, tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvLyricFollowDesc, tvClearCacheDesc;
     private android.widget.Spinner spinnerAutoHideControls;
     private TextView tvAutoHideControlsTitle, tvAutoHideControlsDesc;
@@ -231,6 +234,7 @@ public class SettingsFragment extends BaseFloatFragment {
         setupClearCacheItem(view);
         setupAutoResumeSwitch(view);
         setupVolumeNormalizeSwitch(view);
+        setupRadioProbeSwitch(view);
         setupBootAutoStartSwitch(view);
         setupAutoHideControls(view);
         setupLyricColorSelector(view);
@@ -346,7 +350,7 @@ public class SettingsFragment extends BaseFloatFragment {
         tvTitle.setTextColor(tc);
         // 刷新所有标题（含壁纸选择行：可操作项，与扫描按钮同用标题色）
         TextView[] titles = {tvNightTitle, tvAutoThemeTitle, tvStyleTitle, tvBgSkinTitle, tvEffectWallpaperTitle, rowPickWallpaper, tvFloatTitle, tvSpectrumTitle,
-                tvLyricTitle, tvScanTitle, tvStoragePermTitle, btnStoragePerm, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle,                 tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvAutoHideControlsTitle, tvLyricFollowTitle, tvClearCacheTitle,
+                tvLyricTitle, tvScanTitle, tvStoragePermTitle, btnStoragePerm, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle,                 tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvAutoHideControlsTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle,
                 cbClearMusic, cbClearCover, cbClearLyric};
         for (TextView t : titles) if (t != null) t.setTextColor(tc);
         applyCheckBoxTint(cbClearMusic, cbClearCover, cbClearLyric);
@@ -606,7 +610,7 @@ public class SettingsFragment extends BaseFloatFragment {
     /** 全部设置开关集合（初始化前为 null，调用方需判空） */
     private SwitchCompat[] allSwitches() {
         return new SwitchCompat[]{switchNight, switchAutoTheme, switchFloat, switchSpectrum,
-                switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchVolumeNormalize, switchBootAutoStart, switchLyricFollowCover};
+                switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchVolumeNormalize, switchRadioProbe, switchBootAutoStart, switchLyricFollowCover};
     }
 
     /** 按当前日夜模式刷新全部开关颜色 */
@@ -1075,6 +1079,30 @@ public class SettingsFragment extends BaseFloatFragment {
                 requireContext().startService(intent);
             } catch (Exception ignored) {}
             Toast.makeText(requireContext(), isChecked ? "已开启音量均衡" : "已关闭音量均衡", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    // ========== 电台智能测速开关（③：进分类时主动探测首屏台首包延迟）==========
+
+    private void setupRadioProbeSwitch(View view) {
+        switchRadioProbe = view.findViewById(R.id.switch_radio_probe);
+        tvRadioProbeTitle = view.findViewById(R.id.tv_radio_probe_title);
+        tvRadioProbeDesc = view.findViewById(R.id.tv_radio_probe_desc);
+        applyItemTheme(tvRadioProbeTitle, tvRadioProbeDesc);
+
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_RADIO_PROBE, false);
+        switchRadioProbe.setChecked(enabled);
+        applySwitchTint(switchRadioProbe);
+
+        // 若已开探测但尚无 WiFi，提示条件
+        switchRadioProbe.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean(KEY_RADIO_PROBE, isChecked).apply();
+            String extra = isChecked && !RadioStreamProber.isWifi(requireContext())
+                    ? "（连接 WiFi 后生效）" : "";
+            Toast.makeText(requireContext(),
+                    isChecked ? "已开启电台智能测速" + extra : "已关闭电台智能测速",
+                    Toast.LENGTH_SHORT).show();
         });
     }
 

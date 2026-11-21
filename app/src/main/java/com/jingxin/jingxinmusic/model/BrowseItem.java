@@ -201,4 +201,18 @@ public class BrowseItem {
         item.song = song;
         return item;
     }
+
+    /**
+     * 创建中国区地区目录项（省/其他）
+     * 显示名带台数；跳转 tag 走 path（radio://tag/中国/&lt;地区&gt;），点击/长按统一从 path 解析
+     */
+    public static BrowseItem radioRegionCard(String region, int count) {
+        BrowseItem item = new BrowseItem();
+        item.name = region + " · " + count + "台";
+        item.path = "radio://tag/" + com.jingxin.jingxinmusic.util.RadioBrowserApi.CN_PREFIX + region;
+        item.url = item.path;
+        item.isDirectory = true;
+        item.source = Song.SOURCE_RADIO;
+        return item;
+    }
 }
