@@ -282,6 +282,18 @@ public class Song {
         song.audioUrl = obj.optString("audioUrl", "");
         song.audioUrlExpire = obj.optLong("audioUrlExpire", 0);
         song.coverUrl = obj.optString("coverUrl", "");
+        // 旧歌单/收藏数据修正：WebDAV/B站/电台歌曲曾被持久化成 SOURCE_LOCAL，
+        // 按路径协议还原来源（本地文件路径不会是 http/bili/radio 协议，判定安全）
+        if (song.sourceType == SOURCE_LOCAL && song.filePath != null) {
+            String fp = song.filePath;
+            if (fp.startsWith("http://") || fp.startsWith("https://")) {
+                song.sourceType = SOURCE_WEBDAV;
+            } else if (fp.startsWith("bili://")) {
+                song.sourceType = SOURCE_BILI;
+            } else if (fp.startsWith("radio://")) {
+                song.sourceType = SOURCE_RADIO;
+            }
+        }
         return song;
     }
 

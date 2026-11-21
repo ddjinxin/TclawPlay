@@ -94,6 +94,33 @@ public class CarouselPageV2 extends StandardPageBase {
         });
     }
 
+    /**
+     * 精简模式联动：基类已隐藏/恢复顶栏，此处补轮播专属补偿——
+     * 卡片 topMargin 与标题占位是按顶栏存在算的固定值，不重算就会把顶栏
+     * 释放的空间空着（底栏隐藏是布局流自动回收，顶栏是悬浮层需手动联动）。
+     * 布局请求 post 到宿主根；若期间已切风格退出本页（横竖两 root 均 GONE），
+     * 迟到的 layout 会命中基类自愈分支把已退出页面复活、盖在当前页之上
+     * （经典页被轮播盖住的根因），故先验激活态再重算。
+     */
+    @Override
+    public void applyControlsHidden(boolean hidden) {
+        super.applyControlsHidden(hidden);
+        if (h.rootLayout.getWidth() > 0 && h.rootLayout.getHeight() > 0) {
+            h.rootLayout.post(() -> {
+                if (h.rootLayout.getWidth() > 0 && h.rootLayout.getHeight() > 0
+                        && isPageActive()) {
+                    layout(h.rootLayout.getWidth(), h.rootLayout.getHeight());
+                }
+            });
+        }
+    }
+
+    /** 本页是否处于展示态：exit 后横竖两 root 均 GONE；当前页必有一个 VISIBLE */
+    private boolean isPageActive() {
+        return (portraitRoot != null && portraitRoot.getVisibility() == View.VISIBLE)
+                || (landscapeRoot != null && landscapeRoot.getVisibility() == View.VISIBLE);
+    }
+
     @Override
     public void enter() {
         super.enter();
@@ -177,6 +204,9 @@ public class CarouselPageV2 extends StandardPageBase {
             if (carouselL == null) return;
             int topBarH = Math.max(h.calcTopBarHeight(height, width, true),
                     (int) (height * 0.06f));
+            // 顶栏隐藏（精简模式）时卡片顶到屏顶：calcTopBarHeight 内含 systemTopInset，
+            // 隐藏态直接用 systemTopInset 替代，避免两份 inset 叠加
+            if (controlsHidden) topBarH = h.systemTopInset;
             int coverSize = (int) (height * 0.28f);
             carouselL.setCoverSize(coverSize);
             carouselL.setOverlapRatio(0.30f);
@@ -233,8 +263,10 @@ public class CarouselPageV2 extends StandardPageBase {
         } else {
             if (carousel == null) return;
             int topBarH = h.calcTopBarHeight(height, width, false);
+            // 顶栏隐藏（精简模式）时卡片顶到屏顶：同横屏，隐藏态只用 systemTopInset
+            if (controlsHidden) topBarH = h.systemTopInset;
             int coverSize = (int) (height * 0.25f);
-            int carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10);
+            int carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10); // 顶栏下沿+10dp 呼吸间距（已恢复）
             int carouselHeight = coverSize + (int) (h.density * 16);
             carousel.setCoverSize(coverSize);
             carousel.setOverlapRatio(0.70f);

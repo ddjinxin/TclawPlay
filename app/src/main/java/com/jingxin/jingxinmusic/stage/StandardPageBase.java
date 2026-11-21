@@ -95,7 +95,7 @@ public class StandardPageBase extends StagePage {
 
     private boolean night, auroraSkin;
     private boolean playing;
-    private boolean controlsHidden = false; // 精简模式态（镜像旧页 controlsHidden）
+    protected boolean controlsHidden = false; // 精简模式态（镜像旧页 controlsHidden）
     private boolean hasCoverImage = false;   // V2 blur 已有位图（默认封面也经 Hub 广播到此）
     protected boolean spectrumHidden = false;  // 频谱用户隐藏态（镜像旧实例）
     // 频谱强制抑制：歌词动效页激活期间（拼贴页卡内频谱已被拎到 rootLayout 顶层 z=15，

@@ -128,8 +128,11 @@ public class CollageCoverCache {
             case Song.SOURCE_RADIO:
                 return (song.audioUrl != null ? song.audioUrl.hashCode() : 0) * 1000003L
                         ^ (song.filePath != null ? song.filePath.hashCode() : 0);
-            default: // 本地：MediaStore id 跨会话稳定
-                return song.id;
+            default: // 本地：MediaStore id 跨会话稳定；id 缺失（旧歌单数据 id=0）时退回路径哈希，防全队列撞同一键
+                if (song.id > 0) return song.id;
+                String fp = song.filePath != null ? song.filePath : "";
+                String cu = song.contentUri != null ? song.contentUri : "";
+                return (fp.hashCode() * 1000003L) ^ cu.hashCode();
         }
     }
 

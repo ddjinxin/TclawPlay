@@ -274,6 +274,7 @@ public class WebDavScanner {
     public static Song davItemToSong(DavItem item, long id) {
         Song song = new Song();
         song.id = id;
+        song.sourceType = Song.SOURCE_WEBDAV; // 必须标记来源：否则歌单持久化后按本地处理（id=0 致拼贴墙封面撞键）
         song.title = nameWithoutExtension(item.name);
         song.artist = "";
         song.album = "";
