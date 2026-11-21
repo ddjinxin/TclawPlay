@@ -1274,7 +1274,7 @@ public class MainFragment extends BaseFloatFragment {
             if (url == null) {
                 List<BiliApi.FavoriteFolder> folders = BiliApi.getFavoriteFolders(biliConfig);
                 for (BiliApi.FavoriteFolder ff : folders) {
-                    browseItems.add(BrowseItem.biliFolder(ff.title, ff.id, ff.mediaCount));
+                    browseItems.add(BrowseItem.biliFolder(ff.title, ff.id, ff.mediaCount, ff.cover));
                 }
             } else if (url.startsWith("bili://folder/")) {
                 long folderId = 0;
@@ -1421,6 +1421,8 @@ public class MainFragment extends BaseFloatFragment {
      * 进入分类：tag=null 显示根分类层，否则拉取该分类台列表
      */
     private void navigateRadioTo(String tag) {
+        // 记忆里的空串等同于根层（根层离开时存 ""，不能当分类名按空标签查询）
+        if (tag != null && tag.isEmpty()) tag = null;
         // 历史导航标签迁移：中国→中国内地、港澳/台湾/香港→港澳台；旧“中国/xx”→新前缀
         if (RadioBrowserApi.TAG_CN_LEGACY.equals(tag)) {
             tag = RadioBrowserApi.TAG_CN;
@@ -1529,7 +1531,8 @@ public class MainFragment extends BaseFloatFragment {
                 }
             }
             runOnUi(() -> {
-                if (isActivityGone()) return;
+                // 加载期间已切走 Tab 或换目录：丢弃结果，防电台列表覆盖其他 Tab 内容
+                if (isActivityGone() || currentTab != 4 || !finalTag.equals(radioCurrentTag)) return;
                 browseLoading.setVisibility(View.GONE);
                 rvBrowse.setVisibility(View.VISIBLE);
                 browseAdapter.setItems(browseItems);
@@ -1572,9 +1575,10 @@ public class MainFragment extends BaseFloatFragment {
                 runOnUi(() -> resortRadioByDelay(tag, stations)));
     }
 
-    /** 按实测延迟升序重排当前分类（未测/失败保持原相对序排在已测之后），仍在该分类才刷新 */
+    /** 按实测延迟升序重排当前分类（未测/失败保持原相对序排在已测之后），仍在该分类且停在电台 Tab 才刷新 */
     private void resortRadioByDelay(String tag, List<Song> stations) {
-        if (!tag.equals(radioCurrentTag) || stations == null || stations.isEmpty()) return;
+        // 测速回调可能几秒后才到：期间已切到其他 Tab 时丢弃，防覆盖其他 Tab 列表
+        if (currentTab != 4 || !tag.equals(radioCurrentTag) || stations == null || stations.isEmpty()) return;
         RadioMetricsStore store = RadioMetricsStore.get(requireContext());
         List<Song> sorted = new ArrayList<>(stations);
         java.util.Collections.sort(sorted, (a, b) -> {
@@ -1613,7 +1617,7 @@ public class MainFragment extends BaseFloatFragment {
                 items.add(BrowseItem.radioRegionCard(e.getKey(), e.getValue().size()));
             }
             runOnUi(() -> {
-                if (!RadioBrowserApi.TAG_CN.equals(radioCurrentTag)) return; // 加载期间已离开
+                if (currentTab != 4 || !RadioBrowserApi.TAG_CN.equals(radioCurrentTag)) return; // 加载期间已切走/离开
                 browseLoading.setVisibility(View.GONE);
                 rvBrowse.setVisibility(View.VISIBLE);
                 browseAdapter.setItems(items);
@@ -1637,7 +1641,7 @@ public class MainFragment extends BaseFloatFragment {
             List<BrowseItem> items = new ArrayList<>();
             for (Song s : stations) items.add(BrowseItem.radioStation(s));
             runOnUi(() -> {
-                if (isActivityGone() || !tag.equals(radioCurrentTag)) return;
+                if (isActivityGone() || currentTab != 4 || !tag.equals(radioCurrentTag)) return;
                 browseLoading.setVisibility(View.GONE);
                 rvBrowse.setVisibility(View.VISIBLE);
                 browseAdapter.setItems(items);

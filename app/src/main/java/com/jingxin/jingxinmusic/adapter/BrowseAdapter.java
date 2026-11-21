@@ -76,7 +76,8 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     }
 
     // 封面加载
-    private final ExecutorService coverExecutor = Executors.newFixedThreadPool(2);
+    // 4 线程：电台台标/目录卡封面/歌曲封面共用此池，2 线程时电台 50 台下载会堵住其他 Tab 的封面恢复
+    private final ExecutorService coverExecutor = Executors.newFixedThreadPool(4);
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Set<String> loadingCovers = new HashSet<>();
 
@@ -88,6 +89,27 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
                     return value.getAllocationByteCount();
                 }
             };
+
+    /** 目录卡（B站收藏夹/WebDAV文件夹/歌单/本地目录）封面内存缓存：同进程内切 Tab 秒回 */
+    private static final android.util.LruCache<String, Bitmap> folderCoverCache =
+            new android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value.getAllocationByteCount();
+                }
+            };
+
+    /** 目录卡封面缓存键（按目录身份）；无稳定标识返回 null（不缓存） */
+    private static String folderCoverKey(BrowseItem item) {
+        if (item.source == Song.SOURCE_BILI) {
+            if (item.biliFolderId > 0) return "bili|" + item.biliFolderId;
+            return item.biliBvid != null ? "bili|" + item.biliBvid : null;
+        }
+        if (item.source == Song.SOURCE_WEBDAV) return item.url != null ? "webdav|" + item.url : null;
+        if (item.source == BrowseItem.SOURCE_PLAYLIST)
+            return item.playlistId > 0 ? "pl|" + item.playlistId : null;
+        return item.path != null ? "local|" + item.path : null;
+    }
 
     public interface OnItemClickListener {
         void onItemClick(BrowseItem item, int position);
@@ -201,24 +223,32 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             holder.ivFolderCover.setGradientColors(colors[0], colors[1]);
             // 穿透文件夹查找第一首歌的封面；歌单卡改为取歌单内第一首歌的封面
             holder.ivFolderCover.setCoverBitmap(null); // 先清空
-            coverExecutor.execute(() -> {
-                Bitmap cover = item.source == BrowseItem.SOURCE_PLAYLIST
-                        ? findPlaylistFirstSongCover(item.song)
-                        : findFirstCoverInDirectory(item);
-                if (cover != null) {
-                    uiHandler.post(() -> {
-                        if (holder.getAdapterPosition() == position) {
-                            holder.ivFolderCover.setCoverBitmap(cover);
-                        }
-                    });
-                    return;
-                }
-                // 歌单卡兜底：本地链路全 miss（首次进入缓存未填充）→ 在线搜索
-                // （同歌曲卡 loadCover 第3步链路；命中后进内存+磁盘缓存，下次直接命中）
-                if (item.source == BrowseItem.SOURCE_PLAYLIST) {
-                    fetchPlaylistCoverOnline(holder, position, item.song);
-                }
-            });
+            // 目录卡封面内存缓存：命中直接显示，不重复穿透目录/打网络
+            final String folderKey = folderCoverKey(item);
+            Bitmap folderCached = folderKey != null ? folderCoverCache.get(folderKey) : null;
+            if (folderCached != null) {
+                holder.ivFolderCover.setCoverBitmap(folderCached);
+            } else {
+                coverExecutor.execute(() -> {
+                    Bitmap cover = item.source == BrowseItem.SOURCE_PLAYLIST
+                            ? findPlaylistFirstSongCover(item.song)
+                            : findFirstCoverInDirectory(item);
+                    if (cover != null) {
+                        if (folderKey != null) folderCoverCache.put(folderKey, cover);
+                        uiHandler.post(() -> {
+                            if (holder.getAdapterPosition() == position) {
+                                holder.ivFolderCover.setCoverBitmap(cover);
+                            }
+                        });
+                        return;
+                    }
+                    // 歌单卡兜底：本地链路全 miss（首次进入缓存未填充）→ 在线搜索
+                    // （同歌曲卡 loadCover 第3步链路；命中后进内存+磁盘缓存，下次直接命中）
+                    if (item.source == BrowseItem.SOURCE_PLAYLIST) {
+                        fetchPlaylistCoverOnline(holder, position, item.song);
+                    }
+                });
+            }
         } else {
             holder.ivCover.setVisibility(View.VISIBLE);
             holder.ivFolderCover.setVisibility(View.GONE);
@@ -669,8 +699,12 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             com.jingxin.jingxinmusic.util.BiliConfig config =
                     new com.jingxin.jingxinmusic.util.BiliConfig(context);
 
-            // 收藏夹目录：无 bvid，从下方第一个视频继承封面
+            // 收藏夹目录：优先用收藏夹列表自带的封面（避免为找封面逐页拉取整个收藏夹）
             if (dirItem.biliBvid == null || dirItem.biliBvid.isEmpty()) {
+                if (dirItem.biliCover != null && !dirItem.biliCover.isEmpty()) {
+                    Bitmap direct = com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(dirItem.biliCover);
+                    if (direct != null) return direct;
+                }
                 long folderId = dirItem.biliFolderId;
                 if (folderId <= 0) return null;
                 java.util.List<com.jingxin.jingxinmusic.util.BiliApi.FavoriteItem> items =

@@ -128,7 +128,7 @@ public class BrowseItem {
     /**
      * 创建B站收藏夹目录项
      */
-    public static BrowseItem biliFolder(String name, long folderId, int mediaCount) {
+    public static BrowseItem biliFolder(String name, long folderId, int mediaCount, String cover) {
         BrowseItem item = new BrowseItem();
         item.name = name;
         item.path = "bili://folder/" + folderId;
@@ -137,6 +137,7 @@ public class BrowseItem {
         item.source = Song.SOURCE_BILI;
         item.biliFolderId = folderId;
         item.biliMediaCount = mediaCount;
+        item.biliCover = cover;
         return item;
     }
 
