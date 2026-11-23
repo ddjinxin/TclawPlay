@@ -670,7 +670,7 @@
                     android:id="@+id/tv_radio_probe_desc"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="进入电台分类时后台测试首屏电台连接速度，仅 WiFi 下生效"
+                    android:text="进入电台分类时后台测试首屏电台连接速度，移动流量下同样生效，连续失败 3 次后不再测试"
                     android:textSize="12sp"
                     android:layout_marginTop="2dp" />
             </LinearLayout>

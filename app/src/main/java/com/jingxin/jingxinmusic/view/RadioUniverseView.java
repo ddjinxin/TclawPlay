@@ -768,7 +768,8 @@ public class RadioUniverseView extends View {
         if (glow > 0.02f) {
             int glowRGB = (coverPresent ? waveColor : titleGlowColor) & 0xFFFFFF;
             for (int pass = 0; pass < glowPasses; pass++) {
-                float radius = TITLE_LIGHT_GLOW ? rOuter * 0.5f : (pass == 0 ? rInner : rOuter);
+                float radius = com.jingxin.jingxinmusic.util.GlowCap.cap(
+                        TITLE_LIGHT_GLOW ? rOuter * 0.5f : (pass == 0 ? rInner : rOuter));
                 float alphaScale = (TITLE_LIGHT_GLOW || pass == 1) ? 1f : 0.7f;
                 int ga = (int) (glow * alphaScale * alpha * 235);
                 textPaint.setShadowLayer(radius, 0f, 0f, (ga << 24) | glowRGB);

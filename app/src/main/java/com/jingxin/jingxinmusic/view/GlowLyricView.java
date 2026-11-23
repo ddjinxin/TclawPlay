@@ -504,8 +504,8 @@ public class GlowLyricView extends View {
         textPaint.setColor((a << 24) | (color & 0xFFFFFF));
         clearGlow();
         if (glow > 0.02f) {
-            float glowRadius = LIGHT_GLOW ? lineTextSize * 0.2f * glow
-                    : lineTextSize * 0.4f * glow; // 低版本半径减半
+            float glowRadius = com.jingxin.jingxinmusic.util.GlowCap.cap(LIGHT_GLOW
+                    ? lineTextSize * 0.2f * glow : lineTextSize * 0.4f * glow); // 低版本半径减半
             textPaint.setShadowLayer(glowRadius, 0, 0,
                     ((int) (glow * 200) << 24) | (color & 0xFFFFFF));
         }
@@ -546,7 +546,8 @@ public class GlowLyricView extends View {
             // 低版本（LIGHT_GLOW）降级：两遍合一、半径减半——单帧阴影层调用次数减半再减半
             int glowPasses = LIGHT_GLOW ? 1 : 2;
             for (int pass = 0; pass < glowPasses; pass++) {
-                float radius = pass == 0 ? (LIGHT_GLOW ? rOuter * 0.5f : rInner) : rOuter;
+                float radius = com.jingxin.jingxinmusic.util.GlowCap.cap(
+                        pass == 0 ? (LIGHT_GLOW ? rOuter * 0.5f : rInner) : rOuter);
                 float glowAlphaScale = pass == 0 ? 0.7f : 1f;
                 float x = -textPaint.measureText(c.text) / 2f;
                 for (int i = 0; i < charCount; i++) {

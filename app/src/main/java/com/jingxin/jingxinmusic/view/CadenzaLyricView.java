@@ -519,7 +519,7 @@ public class CadenzaLyricView extends View {
         if (p.cjk || p.text.length() <= 1 || LIGHT_GLOW) {
             // 整词辉光 + 正文（低版本降级：非 CJK 短词也走整词路径，跳过逐字母循环）
             if (glowI > 0.02f) {
-                textPaint.setShadowLayer(GLOW_RADIUS * glowI, 0, 0, (int)(glowI * 0.92f * 255) << 24 | (colorAccent & 0xFFFFFF));
+                textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(GLOW_RADIUS * glowI), 0, 0, (int)(glowI * 0.92f * 255) << 24 | (colorAccent & 0xFFFFFF));
             } else {
                 textPaint.setShadowLayer(0, 0, 0, 0);
             }
@@ -540,7 +540,7 @@ public class CadenzaLyricView extends View {
                 float gEnv = keyframedGlow(clamp01(gProg));
                 float giAlpha = gEnv * glowI;
                 if (giAlpha > 0.02f) {
-                    textPaint.setShadowLayer(GLOW_RADIUS * giAlpha, 0, 0,
+                    textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(GLOW_RADIUS * giAlpha), 0, 0,
                             (int)(giAlpha * 0.92f * 255) << 24 | (colorAccent & 0xFFFFFF));
                 } else {
                     textPaint.setShadowLayer(0, 0, 0, 0);

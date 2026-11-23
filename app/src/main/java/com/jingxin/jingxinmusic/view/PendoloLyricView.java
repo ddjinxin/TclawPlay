@@ -386,10 +386,10 @@ public class PendoloLyricView extends View {
             // 行辉光：扫过区域带 shadowLayer 辉光；副歌时双层（外层 accent + 内层 fill，folia 双 drop-shadow）
             boolean chorus = chorusAnim > 0.01f;
             if (chorus) {
-                textPaint.setShadowLayer(size * (0.28f + 0.34f * chorusAnim), 0, 0,
+                textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(size * (0.28f + 0.34f * chorusAnim)), 0, 0,
                         withAlpha(colorAccent, alpha * (0.6f + 0.15f * chorusAnim)));
             } else {
-                textPaint.setShadowLayer(size * 0.28f, 0, 0, withAlpha(colorAccent, alpha * 0.85f));
+                textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(size * 0.28f), 0, 0, withAlpha(colorAccent, alpha * 0.85f));
             }
 
             // 已扫满段：硬边 + 满亮色（副歌扫字色=fillColor 染深）
@@ -404,12 +404,12 @@ public class PendoloLyricView extends View {
                     canvas.drawText(text, x, baseline, textPaint);
                 } else {
                     // 外层大辉光（fillColor 染色）
-                    textPaint.setShadowLayer(size * (0.3f + 0.32f * chorusAnim), 0, 0,
+                    textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(size * (0.3f + 0.32f * chorusAnim)), 0, 0,
                             withAlpha(fillColor, alpha * 0.72f));
                     textPaint.setColor(withAlpha(fillColor, alpha));
                     canvas.drawText(text, x, baseline, textPaint);
                     // 内层核亮
-                    textPaint.setShadowLayer(size * 0.18f, 0, 0,
+                    textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(size * 0.18f), 0, 0,
                             withAlpha(fillColor, alpha * 0.42f));
                     canvas.drawText(text, x, baseline, textPaint);
                 }

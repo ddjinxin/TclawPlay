@@ -1031,7 +1031,7 @@ public class DioramaLyricView extends View {
             int c = mixRGB(baseColor, mixRGB(colorAccent, baseColor, 0.15f), energy);
             // 当前词微辉光
             if (energy > 0.01f) {
-                textPaint.setShadowLayer(textPx * 0.22f * energy, 0, 0,
+                textPaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(textPx * 0.22f * energy), 0, 0,
                         withAlpha(colorAccent, 0.5f * energy * life));
             } else {
                 textPaint.setShadowLayer(0, 0, 0, 0);

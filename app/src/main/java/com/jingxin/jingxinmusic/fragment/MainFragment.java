@@ -1548,7 +1548,7 @@ public class MainFragment extends BaseFloatFragment {
     }
 
     /**
-     * ③电台智能测速：设置开启且 WiFi 时，对当前分类前 20 台中未测的发起首包探测；
+     * ③电台智能测速：设置开启时（不限网络类型），对当前分类前 20 台中未测且未判死的发起首包探测；
      * 完成后按实测延迟重排（未测保持原序在后）。收藏/个人自定义分类不主动探测只重排已有数据。
      */
     private void maybeProbeRadioStations(String tag, List<Song> stations) {
@@ -1556,7 +1556,6 @@ public class MainFragment extends BaseFloatFragment {
         android.content.SharedPreferences prefs = requireContext()
                 .getSharedPreferences(SettingsFragment.PREFS_NAME, android.content.Context.MODE_PRIVATE);
         boolean probeOn = prefs.getBoolean(SettingsFragment.KEY_RADIO_PROBE, false)
-                && RadioStreamProber.isWifi(requireContext())
                 && !RadioBrowserApi.TAG_FAVORITE.equals(tag)
                 && !RadioBrowserApi.isCustomCategory(requireContext(), tag);
         resortRadioByDelay(tag, stations); // 先按已有数据（播过/历史探测）重排
@@ -1567,7 +1566,9 @@ public class MainFragment extends BaseFloatFragment {
             String uuid = s.filePath != null && s.filePath.startsWith("radio://")
                     ? s.filePath.substring(7) : "";
             if (uuid.isEmpty()) continue;
-            if (store.getDelay(uuid) == null) toProbe.add(s);
+            // 已测过的不重测；连续失败达上限的判死，不再白跑连接
+            if (store.getDelay(uuid) == null
+                    && store.getFails(uuid) < RadioStreamProber.PROBE_FAIL_LIMIT) toProbe.add(s);
             if (toProbe.size() >= 20) break; // 只测首屏约 20 台
         }
         if (toProbe.isEmpty()) return;
@@ -2587,9 +2588,9 @@ public class MainFragment extends BaseFloatFragment {
                     } else {
                         android.widget.Toast.makeText(ctx, "已创建《" + pl.name + "》",
                                 android.widget.Toast.LENGTH_SHORT).show();
-                        currentPlaylistId = pl.id;
-                        currentPlaylistName = pl.name;
-                        loadPlaylistDetail();
+                        // 创建后不进新歌单：留在列表层刷新即可（新卡出现在列表里）
+                        currentPlaylistId = PLAYLIST_LAYER_LIST;
+                        if (currentTab == 3) loadPlaylistList();
                     }
                 }, popup);
         showPlaylistCardPopup(popup, ctx, card);

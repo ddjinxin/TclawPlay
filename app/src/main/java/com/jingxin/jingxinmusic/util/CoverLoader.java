@@ -160,27 +160,12 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
         Handler uiHandler = new Handler(Looper.getMainLooper());
 
         executor.execute(() -> {
-            // 1. 提取音频文件内嵌封面（useLocal=false 时跳过）
-            //    WebDAV/B站/http 流：filePath 若是 http(s) URL，MediaMetadataRetriever 打开
-            //    需认证的 WebDAV 必 401，内部 ~3s×10 次重试后放弃，阻塞单线程 executor 30~60s，
-            //    后续恢复队列任务全排队干等（目录点歌延迟 61 秒 + 旧实例迟到抢播的根因）。
-            //    HTTP URL 本就没有可靠的"内嵌封面"通道，直接跳过走缓存→在线。
-            if (useLocal && song.filePath != null && !song.filePath.startsWith("http://")
-                    && !song.filePath.startsWith("https://")) {
-                Bitmap embedded = CoverFetcher.extractEmbeddedCover(song.filePath, reqWidth, reqHeight);
-                if (embedded != null) {
-                    if (saveCache) {
-                        String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
-                        saveCoverToCache(context, coverName, embedded);
-                    }
-                    Bitmap finalBitmap = embedded;
-                    uiHandler.post(() -> callback.onCoverLoaded(finalBitmap));
-                    return;
-                }
-            }
-
-            // 2. 本地封面缓存（useLocal=false 时跳过）
+            // 本地封面取用顺序（缓存优先原则：写进 covers/ 的封面必须复用）：
+            // ① 磁盘缓存 covers/<标题>-<歌手>.jpg（跨会话持久，命中即回，不再重解内嵌）
+            // ② 内嵌封面（useLocal=false 或 http 流跳过）：命中即存盘，供下次①直接命中
+            // ③ 在线获取
             if (useLocal) {
+                // ① 磁盘缓存优先
                 File coverDir = context.getExternalFilesDir("covers");
                 if (coverDir != null) {
                     String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
@@ -196,6 +181,24 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
                             uiHandler.post(() -> callback.onCoverLoaded(bmp));
                             return;
                         }
+                    }
+                }
+                // ② 磁盘缺失：解音频内嵌封面。
+                //    WebDAV/B站/http 流：filePath 若是 http(s) URL，MediaMetadataRetriever 打开
+                //    需认证的 WebDAV 必 401，内部 ~3s×10 次重试后放弃，阻塞单线程 executor 30~60s，
+                //    后续恢复队列任务全排队（用户"目录点歌延迟 61 秒 + 旧实例迟到抢播"的根因）。
+                //    HTTP URL 本就没有可靠的"内嵌封面"通道，直接跳过走在线。
+                if (song.filePath != null && !song.filePath.startsWith("http://")
+                        && !song.filePath.startsWith("https://")) {
+                    Bitmap embedded = CoverFetcher.extractEmbeddedCover(song.filePath, reqWidth, reqHeight);
+                    if (embedded != null) {
+                        if (saveCache) {
+                            String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
+                            saveCoverToCache(context, coverName, embedded);
+                        }
+                        Bitmap finalBitmap = embedded;
+                        uiHandler.post(() -> callback.onCoverLoaded(finalBitmap));
+                        return;
                     }
                 }
             }

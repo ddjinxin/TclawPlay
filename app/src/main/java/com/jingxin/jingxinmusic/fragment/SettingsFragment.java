@@ -27,7 +27,6 @@ import androidx.appcompat.widget.SwitchCompat;
 
 import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.util.MusicScanner;
-import com.jingxin.jingxinmusic.util.RadioStreamProber;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.util.ThemeHelper;
 import com.jingxin.jingxinmusic.view.DynamicBgView;
@@ -1095,13 +1094,10 @@ public class SettingsFragment extends BaseFloatFragment {
         switchRadioProbe.setChecked(enabled);
         applySwitchTint(switchRadioProbe);
 
-        // 若已开探测但尚无 WiFi，提示条件
         switchRadioProbe.setOnCheckedChangeListener((buttonView, isChecked) -> {
             prefs.edit().putBoolean(KEY_RADIO_PROBE, isChecked).apply();
-            String extra = isChecked && !RadioStreamProber.isWifi(requireContext())
-                    ? "（连接 WiFi 后生效）" : "";
             Toast.makeText(requireContext(),
-                    isChecked ? "已开启电台智能测速" + extra : "已关闭电台智能测速",
+                    isChecked ? "已开启电台智能测速" : "已关闭电台智能测速",
                     Toast.LENGTH_SHORT).show();
         });
     }

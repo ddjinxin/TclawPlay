@@ -306,7 +306,9 @@ public class MusicPlayerService extends Service {
                             RadioMetricsStore store = RadioMetricsStore.get(MusicPlayerService.this);
                             store.recordDelay(uuid, (int) delay);
                             if (store.getLoud(uuid) == null && exoPlayer != null) {
-                                store.startLoudnessSampling(exoPlayer.getAudioSessionId(), uuid,
+                                // 实时会话提供方：构造前重取，防拿已销毁 session 构造
+                                store.startLoudnessSampling(() -> exoPlayer != null
+                                        ? exoPlayer.getAudioSessionId() : -1, uuid,
                                         () -> isCurrentRadio(uuid));
                             }
                         }
@@ -1034,7 +1036,7 @@ public class MusicPlayerService extends Service {
     }
 
     /**
-     * 电台响度均衡（④）：增益 = 目标中位响度 − 本台实测响度，clamp ±8dB、正增益上限 +6dB。
+     * 电台响度均衡（④）：增益 = 目标中位响度 − 本台实测响度，clamp 负向 -8dB、正增益上限 +12dB。
      * 本台未采样或全库样本 <3 台时不启（保持 1.0/0dB，样本在首次播放时顺带采）。
      */
     private void applyRadioNormalize(String uuid) {
@@ -1044,7 +1046,7 @@ public class MusicPlayerService extends Service {
             Float loud = store.getLoud(uuid);
             Float target = store.medianTargetLoudDb();
             if (loud != null && target != null) {
-                gainDb = Math.max(-8f, Math.min(6f, target - loud));
+                gainDb = Math.max(-8f, Math.min(12f, target - loud));
             }
         } catch (Exception e) {
             Log.w(TAG, "电台响度均衡查询失败: " + e.getMessage());

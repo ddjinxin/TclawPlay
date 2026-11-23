@@ -1739,20 +1739,21 @@ public class MiniFloatService extends Service {
         if (!bound || playerBinder == null) return;
         if (floatMode != MODE_CAPSULE && floatMode != MODE_KARAOKE) return;
         if (!SettingsFragment.isSpectrumEnabled(this)) return;
-        SpectrumEngine.Result r = SpectrumEngine.getInstance().request(
+        SpectrumEngine.getInstance().request(
                 this, SpectrumEngine.OWNER_MINI_FLOAT,
                 () -> playerBinder != null ? playerBinder.getAudioSessionId() : -1,
                 engineSink, false);
-        // 暂停态先行记录到引擎（RETRYING 期也会在建出后按此启用），View 状态仅 RUNNING 时同步
+        // 暂停态先行记录进引擎（RETRYING 期也会在建出后按此启用）。
+        // View 播放态必须无条件同步：引擎构造已改后台异步，首次 request 恒返 RETRYING（RUNNING 只
+        // 在实例已在跑时出现）。若仅在 RUNNING 时才 setPlaying(true)，视图动画永不启动，
+        // 数据（updateDTFMagnitudes）到达后也不动，表现为频谱停在基线一条静止的线。
         boolean playing = playerBinder != null && playerBinder.isPlaying();
         SpectrumEngine.getInstance().setPlaying(SpectrumEngine.OWNER_MINI_FLOAT, playing);
-        if (r == SpectrumEngine.Result.RUNNING) {
-            if (capsuleSpectrum != null) {
-                capsuleSpectrum.setPlaying(playing);
-            }
-            if (karaokeSpectrum != null) {
-                karaokeSpectrum.setPlaying(playing);
-            }
+        if (capsuleSpectrum != null) {
+            capsuleSpectrum.setPlaying(playing);
+        }
+        if (karaokeSpectrum != null) {
+            karaokeSpectrum.setPlaying(playing);
         }
     }
 

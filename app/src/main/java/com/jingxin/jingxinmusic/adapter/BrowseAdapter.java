@@ -202,6 +202,7 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
 
         // 图片
         if (item.isDirectory) {
+            holder.ivCover.setTag(null); // 清位：防目录卡复用后旧 favicon 回调切错控件
             holder.ivCover.setVisibility(View.GONE);
             holder.ivFolderCover.setVisibility(View.VISIBLE);
             holder.ivFolderCover.setNightMode(isNightMode);
@@ -278,7 +279,7 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     }
 
     /**
-     * 电台台标封面：favicon 网络直载，LRU 缓存键=URL，默认渐变底+音乐图标兜底
+     * 电台台标封面：favicon 网络直载，LRU 缓存键=URL，失败靠 FolderCoverView 画渐变+radio 图标占位
      */
     private void loadRadioFavicon(ViewHolder holder, int position, BrowseItem item) {
         if (context == null) return;
@@ -294,10 +295,15 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             holder.ivCover.setColorFilter(0);
             return;
         }
-        // 占位：默认卡片（电台Tab专用radio图标，inset版=缩至区域60%居中；渐变底一致，加载成功后替换）
-        holder.ivCover.setImageResource(R.drawable.ic_radio_station_inset);
-        holder.ivCover.setBackground(ThemeColors.cardGradient(isNightMode));
-        holder.ivCover.setColorFilter(0);
+        // 占位：FolderCoverView 代码画渐变+radio 图标（与目录卡同源；不走 setImageResource(inset xml)，
+        // 因 inset 百分比在 API ≤23 上 inflate 失败直接空白）
+        holder.ivCover.setVisibility(View.GONE);
+        holder.ivFolderCover.setVisibility(View.VISIBLE);
+        holder.ivFolderCover.setNightMode(isNightMode);
+        holder.ivFolderCover.setRadioStyle(true);
+        int[] g = ThemeColors.folderGradientColors(position, isNightMode);
+        holder.ivFolderCover.setGradientColors(g[0], g[1]);
+        holder.ivFolderCover.setCoverBitmap(null);
         // 无 URL 且无台名：纯兜底，不做加载
         if (!hasUrl && name.isEmpty()) return;
 
@@ -336,6 +342,8 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
                 uiHandler.post(() -> {
                     Object tag = cover.getTag();
                     if (tag instanceof Integer && ((Integer) tag) == position) {
+                        holder.ivCover.setVisibility(View.VISIBLE);
+                        holder.ivFolderCover.setVisibility(View.GONE);
                         holder.ivCover.setBackground(null);
                         holder.ivCover.setColorFilter(0);
                         holder.ivCover.setImageBitmap(finalBmp);
@@ -376,15 +384,14 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
         if (tier == RadioBrowserApi.TIER_LOSSLESS) appendBadge(sb, "无损", 0xFF00E5FF);
         else if (tier == RadioBrowserApi.TIER_HQ) appendBadge(sb, "HQ", 0xFF00E676);
         else if (tier == RadioBrowserApi.TIER_LOW) appendBadge(sb, "低质", 0xFFFF5252);
-        // ② 延迟红绿灯：实测起播毫秒（未测不显示，播过/探测过才有）
+        // ② 起播耗时：实测毫秒（未测不显示，播过/探测过才有；不分档，统一单色）
         Integer delay = context != null ? RadioMetricsStore.get(context).getDelay(
                 item.song.filePath.substring(7)) : null;
         if (delay != null) {
             float sec = delay / 1000f;
             String txt = sec < 10f ? String.format("%.1fs", sec) : Math.round(sec) + "s";
-            int color = delay < 1200 ? 0xFF00E676 : (delay < 4000 ? 0xFFFFB300 : 0xFFFF3D00);
             if (sb.length() > 0) sb.append(" · ");
-            appendBadge(sb, txt, color);
+            appendBadge(sb, txt, 0xFF8C9BA5);
         }
         if (sb.length() == 0) {
             holder.tvBadges.setVisibility(View.GONE);

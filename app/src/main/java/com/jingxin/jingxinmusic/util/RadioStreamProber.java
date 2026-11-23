@@ -1,9 +1,6 @@
 package com.jingxin.jingxinmusic.util;
 
 import android.content.Context;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -23,13 +20,15 @@ import com.jingxin.jingxinmusic.model.Song;
  * 电台流首包探测器（主动测速）
  *
  * 对列表电台并发 GET 流地址，connect+首字节到达计为起播延迟近似值；读到 2KB 即断。
- * 原则：并发≤4、失败不重试、HLS(.m3u8) 跳过（首包只是 m3u8 文本，不代表真实起播）。
- * 流量：每台约 2-4KB。
+ * 原则：并发≤4、失败计次数（累计 3 次后不再探测）、HLS(.m3u8) 跳过（首包只是 m3u8 文本，不代表真实起播）。
+ * 流量：每台约 2-4KB。不限网络类型，WiFi 与移动数据下都测。
  */
 public final class RadioStreamProber {
 
     private static final String TAG = "RadioStreamProber";
     private static final int MAX_CONCURRENT = 4;
+    /** 同一台累计探测失败达此次数后不再主动探测（成功一次即清零） */
+    public static final int PROBE_FAIL_LIMIT = 3;
     private static final int CONNECT_TIMEOUT = 4000;
     private static final int READ_TIMEOUT = 5000;
     public static final long MS_SKIP_HLS = -2L;   // 非渐进流，跳过
@@ -61,7 +60,7 @@ public final class RadioStreamProber {
                 long ms = probeOnce(url);
                 synchronized (results) {
                     if (ms > 0) { store.recordDelay(uuid, (int) ms); results.put(uuid, ms); }
-                    else if (ms == MS_FAILED) results.put(uuid, MS_FAILED);
+                    else if (ms == MS_FAILED) { store.recordFail(uuid); results.put(uuid, MS_FAILED); }
                     // HLS 跳过不入库（探测值没有意义，等真实播放来测）
                 }
                 if (remain.decrementAndGet() == 0) done(pool, results, cb);
@@ -104,19 +103,6 @@ public final class RadioStreamProber {
             return MS_FAILED;
         } finally {
             if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
-        }
-    }
-
-    /** 当前网络为 WiFi（流量计费网络不自动探测） */
-    public static boolean isWifi(Context ctx) {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network n = cm.getActiveNetwork();
-            if (n == null) return false;
-            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
-        } catch (Exception e) {
-            return false;
         }
     }
 

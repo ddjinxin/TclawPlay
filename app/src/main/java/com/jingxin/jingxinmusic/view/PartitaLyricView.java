@@ -456,7 +456,7 @@ public class PartitaLyricView extends View {
         guidePaint.setShader(null);
         if (st == 1) {
             guidePaint.setColor(lineColor);
-            guidePaint.setShadowLayer(10f * density, 0, 0,
+            guidePaint.setShadowLayer(com.jingxin.jingxinmusic.util.GlowCap.cap(10f * density), 0, 0,
                     (int) (alpha * 69) << 24 | (activeColor & 0xFFFFFF));
         } else {
             guidePaint.setColor(lineColor);
@@ -549,7 +549,8 @@ public class PartitaLyricView extends View {
 
             // 字素双光晕（active 词：内 0.7α/外 α 逐字正弦点亮）
             if (st == 1 && w.text.length() > 0) {
-                float rInner = size * 0.35f, rOuter = size * 0.6f;
+                float rInner = com.jingxin.jingxinmusic.util.GlowCap.cap(size * 0.35f),
+                        rOuter = com.jingxin.jingxinmusic.util.GlowCap.cap(size * 0.6f);
                 long wDur = Math.max(wEnd - w.startTime, 1L);
                 float wx = x;
                 for (int gi = 0; gi < w.text.length(); gi++) {
