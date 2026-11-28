@@ -411,6 +411,15 @@ public class SpectrumView extends View {
     public int getCurrentStyle() {
         return currentStyle;
     }
+
+    /**
+     * 读取播放页用户选择的频谱样式（持久化值）
+     * 供独立悬浮窗等镜像同一选择，避免各处硬编码样式
+     */
+    public static int getSavedStyle(android.content.Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .getInt(KEY_STYLE, STYLE_BAR);
+    }
     
     /**
      * 直接设置频谱样式并持久化（switchStyle也调用此方法）
@@ -425,9 +434,9 @@ public class SpectrumView extends View {
 
     /**
      * 设置频谱样式但不写入 SharedPreferences（悬浮窗专用）
-     * 悬浮窗频谱样式是独立于播放页的固定样式，不应覆盖播放页用户选择的持久化样式。
-     * 否则：用户在播放页选了圆环 → 退到后台 → 悬浮窗 setStyle(柱状) 覆盖 SP →
-     * 冷启动后播放页从 SP 读到柱状，丢失用户选择。
+     * 悬浮窗用此方法镜像播放页当前样式：只作用于本实例，绝不覆盖播放页的持久化选择。
+     * 否则：用户在播放页选了圆环 → 退到后台 → 悬浮窗 setStyle(某样式) 覆盖 SP →
+     * 冷启动后播放页从 SP 读到悬浮窗的样式，丢失用户选择。
      */
     public void setStyleSilent(int style) {
         if (style < 0 || style > STYLE_GRADIENT) return;

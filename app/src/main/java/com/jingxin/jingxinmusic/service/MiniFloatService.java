@@ -678,7 +678,16 @@ public class MiniFloatService extends Service {
     }
 
     private void loadLyric(Song song) {
-        if (song.title == null) return;
+        if (song == null || song.title == null) return;
+        // 电台直播流无歌词：不搜索（防台名误匹配到无关歌词），并隐藏歌词行
+        if (song.sourceType == Song.SOURCE_RADIO) {
+            currentLyricTitle = null;
+            currentLyricArtist = null;
+            lyricData = null;
+            setLyricVisible(false);
+            return;
+        }
+        setLyricVisible(true);
         // 用清洗后的标题做歌词搜索，与 PlayerActivity 一致
         String cleanTitle = Song.cleanSongTitle(song.title, song.artist);
         String cleanArtist = "<unknown>".equals(song.artist) ? "" : (song.artist != null ? song.artist : "");
@@ -705,6 +714,25 @@ public class MiniFloatService extends Service {
                         lyricData = null;
                     }
                 }, this, song.title, SettingsFragment.isLocalLyricPriority(this));
+    }
+
+    /**
+     * 歌词行可见性：电台直播无歌词时整行隐藏（经典/胶囊收起占位，卡拉OK双行隐形保留封面布局）
+     */
+    private void setLyricVisible(boolean visible) {
+        if (tvLyric != null) {
+            tvLyric.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (!visible) tvLyric.setText("");
+        }
+        int karaokeVis = visible ? View.VISIBLE : View.INVISIBLE;
+        if (tvKaraokeLine1 != null) {
+            tvKaraokeLine1.setVisibility(karaokeVis);
+            if (!visible) tvKaraokeLine1.setText("");
+        }
+        if (tvKaraokeLine2 != null) {
+            tvKaraokeLine2.setVisibility(karaokeVis);
+            if (!visible) tvKaraokeLine2.setText("");
+        }
     }
 
     private void loadCover(Song song) {
@@ -1823,11 +1851,13 @@ public class MiniFloatService extends Service {
     private void applyKaraokeSpectrumColors(int top, int bottom) {
         if (karaokeSpectrum == null) return;
         karaokeSpectrum.setBarColors(bottom, top);
+        // 竖条/渐变走 customBarColors；酷狗/圆点/柱状等取色走 tint，样式跟随播放页后颜色才一致
+        karaokeSpectrum.setTint(top, bottom);
     }
 
     /**
      * 应用卡拉OK频谱默认颜色（封面取色失败/未取色时回退）
-     * 与 buildKaraokeView 里的默认色分支保持一致：黄色 → 歌词高亮色（高级灰日间用红色）
+     * 黄色 → 歌词高亮色（高级灰日间用红色）
      */
     private void applyDefaultKaraokeSpectrumColors() {
         if (karaokeSpectrum == null) return;
@@ -1839,6 +1869,7 @@ public class MiniFloatService extends Service {
             spectrumLight = isNightMode ? ThemeColors.nightLyricCurrent() : ThemeColors.dayTabIndicator();
         }
         karaokeSpectrum.setBarColors(spectrumDark, spectrumLight);
+        karaokeSpectrum.setTint(spectrumLight, spectrumDark);
     }
 
     /**
@@ -1888,10 +1919,9 @@ public class MiniFloatService extends Service {
         int lyricWidth = (capsuleW - coverSpace - sideMargin * 2) / 2;
         if (lyricWidth < (int)(40 * density)) lyricWidth = (int)(40 * density);
 
-        // 第1行：当前歌词（居左）
         // 第1行：当前句歌词（居左）
         tvKaraokeLine1 = new TextView(this);
-        tvKaraokeLine1.setTextColor(isNightMode ? ThemeColors.nightLyricNormal() : ThemeColors.FLOAT_LYRIC_DAY_UNPLAYED);
+        tvKaraokeLine1.setTextColor(com.jingxin.jingxinmusic.util.LyricColors.normal(isNightMode));
         tvKaraokeLine1.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, lyricSizePx);
         tvKaraokeLine1.setTypeface(null, android.graphics.Typeface.BOLD);
         tvKaraokeLine1.setMaxLines(1);
@@ -1906,7 +1936,7 @@ public class MiniFloatService extends Service {
 
         // 第2行：下一句歌词（居右）
         tvKaraokeLine2 = new TextView(this);
-        tvKaraokeLine2.setTextColor(isNightMode ? ThemeColors.nightLyricNormal() : ThemeColors.FLOAT_LYRIC_DAY_UNPLAYED);
+        tvKaraokeLine2.setTextColor(com.jingxin.jingxinmusic.util.LyricColors.normal(isNightMode));
         tvKaraokeLine2.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, lyricSizePx);
         tvKaraokeLine2.setTypeface(null, android.graphics.Typeface.BOLD);
         tvKaraokeLine2.setMaxLines(1);
@@ -1961,23 +1991,19 @@ public class MiniFloatService extends Service {
         rootLayout.addView(lyricArea, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, twoRowsH + pad));
 
-        // ===== 第3行：全宽柱状频谱，高度=两行歌词总高度 =====
+        // ===== 第3行：全宽频谱，高度=两行歌词总高度的一半 =====
         if (com.jingxin.jingxinmusic.fragment.SettingsFragment.isSpectrumEnabled(this)) {
             karaokeSpectrum = new SpectrumView(this);
-            karaokeSpectrum.setStyleSilent(SpectrumView.STYLE_BAR);
+            // 样式跟随播放页当前选择；圆环类以封面圆心为基准绘制，扁条内无圆心/半径可用，回落竖条
+            int karaokeStyle = SpectrumView.getSavedStyle(this);
+            if (SpectrumView.isOverlayStyle(karaokeStyle)) karaokeStyle = SpectrumView.STYLE_BAR;
+            karaokeSpectrum.setStyleSilent(karaokeStyle);
             karaokeSpectrum.setNightMode(isNightMode);
             // 频谱颜色：有封面抽取实色则用实色渐变，否则回退默认黄色渐变
             if (karaokeSpectrumTop != 0 && karaokeSpectrumBottom != 0) {
                 applyKaraokeSpectrumColors(karaokeSpectrumTop, karaokeSpectrumBottom);
             } else {
-                int spectrumDark = 0xFFFFD54F;  // 亮黄
-                int spectrumLight;
-                if (!isNightMode && ThemeColors.getStyle() == ThemeStyle.GRAY_PREMIUM) {
-                    spectrumLight = 0xFFE53935;  // 红色
-                } else {
-                    spectrumLight = isNightMode ? ThemeColors.nightLyricCurrent() : ThemeColors.dayTabIndicator();
-                }
-                karaokeSpectrum.setBarColors(spectrumDark, spectrumLight);
+                applyDefaultKaraokeSpectrumColors();
             }
             LinearLayout.LayoutParams spectrumParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, spectrumH);
@@ -2109,22 +2135,16 @@ public class MiniFloatService extends Service {
             karaokeBaseLineIndex = currentIndex;
         }
 
-        // 高亮色：有封面抽取色则与频谱一致，否则回退主题色
-        int playedColor;
-        if (karaokeSpectrumTop != 0 && karaokeSpectrumBottom != 0) {
-            playedColor = karaokeSpectrumTop;
-        } else if (!isNightMode && ThemeColors.getStyle() == ThemeStyle.GRAY_PREMIUM) {
-            playedColor = 0xFFE53935;  // 高级灰日间用红色
-        } else {
-            playedColor = isNightMode ? ThemeColors.nightLyricCurrent() : ThemeColors.dayTabIndicator();
-        }
-        int unplayedColor = isNightMode ? ThemeColors.nightLyricNormal() : ThemeColors.FLOAT_LYRIC_DAY_UNPLAYED;
+        // 高亮/歌词色与播放页同源（跟随封面开关 + 主题自定义色）
+        int playedColor = com.jingxin.jingxinmusic.util.LyricColors.highlight(this, isNightMode, karaokeSpectrumBottom);
+        int currentUnplayedColor = com.jingxin.jingxinmusic.util.LyricColors.currentUnplayed(isNightMode);
+        int normalColor = com.jingxin.jingxinmusic.util.LyricColors.normal(isNightMode);
 
         // 第一行：baseLine 句
-        renderKaraokeLine(tvKaraokeLine1, karaokeBaseLineIndex, pos, playedColor, unplayedColor);
+        renderKaraokeLine(tvKaraokeLine1, karaokeBaseLineIndex, pos, playedColor, currentUnplayedColor, normalColor);
 
         // 第二行：baseLine+1 句
-        renderKaraokeLine(tvKaraokeLine2, karaokeBaseLineIndex + 1, pos, playedColor, unplayedColor);
+        renderKaraokeLine(tvKaraokeLine2, karaokeBaseLineIndex + 1, pos, playedColor, currentUnplayedColor, normalColor);
     }
 
     /**
@@ -2132,7 +2152,8 @@ public class MiniFloatService extends Service {
      * 如果是该行播放时间段内 → 逐字高亮
      * 否则 → 暗色显示（预告）或亮色（已唱完）
      */
-    private void renderKaraokeLine(TextView tv, int lineIndex, long pos, int playedColor, int unplayedColor) {
+    private void renderKaraokeLine(TextView tv, int lineIndex, long pos, int playedColor,
+                                   int currentUnplayedColor, int normalColor) {
         if (lyricData == null || lineIndex < 0 || lineIndex >= lyricData.lines.size()) {
             tv.setText("");
             return;
@@ -2147,6 +2168,8 @@ public class MiniFloatService extends Service {
         long lineEnd = line.startTime + line.duration;
         boolean isPlaying = (pos >= line.startTime && pos < lineEnd);
         boolean isPlayed = (pos >= lineEnd);
+        // 当前行未唱字与普通行分色，与播放页 LyricView 规则一致
+        int unplayedColor = isPlaying ? currentUnplayedColor : normalColor;
 
         float originalSize = 30 * getResources().getDisplayMetrics().density * getKaraokeScaleFactor();
 

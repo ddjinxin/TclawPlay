@@ -240,9 +240,14 @@ public class MainFragment extends BaseFloatFragment {
                 miniPlayerWrap.setVisibility(View.VISIBLE);
                 if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
                 // 电台：favicon 直载 mini 封面 + 主色取色（不走歌名搜图链路）
-                Song radioSong = (bound && playerBinder != null) ? playerBinder.getCurrentSong() : null;
-                if (radioSong != null && radioSong.sourceType == Song.SOURCE_RADIO) {
-                    loadMiniCoverAndColor(radioSong, dynamicBgEnabled);
+                // 优先用广播自带的歌曲字段（含 sourceType/coverUrl），binder 未就绪时也能认出电台
+                Song changedSong = Song.fromIntent(intent);
+                if ((changedSong == null || changedSong.title == null)
+                        && bound && playerBinder != null) {
+                    changedSong = playerBinder.getCurrentSong();
+                }
+                if (changedSong != null && changedSong.sourceType == Song.SOURCE_RADIO) {
+                    loadMiniCoverAndColor(changedSong, dynamicBgEnabled);
                 } else {
                     loadMiniCover(title, artist);
                     startCoverRotation();
@@ -3636,18 +3641,23 @@ public class MainFragment extends BaseFloatFragment {
                 miniPlayerWrap.setVisibility(View.VISIBLE);
                 if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
                 miniPlayPause.setImageResource(playerBinder.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play);
-                loadMiniCover(currentSong.title, currentSong.artist);
+                // 春意盎然：服务连接/回首页时提取主色
+                // checkDynamicBgStyle 防时序：onServiceConnected 可能早于 onViewCreated 执行，
+                // 此时 dynamicBgEnabled 尚未初始化（false），直接判断会漏掉首次取色
+                checkDynamicBgStyle();
+                if (currentSong.sourceType == Song.SOURCE_RADIO) {
+                    // 电台：台标 favicon 直载（走歌名搜图会沿用上一首封面）
+                    loadMiniCoverAndColor(currentSong, dynamicBgEnabled);
+                } else {
+                    loadMiniCover(currentSong.title, currentSong.artist);
+                    if (dynamicBgEnabled) {
+                        extractAndApplyMagicBgColor(currentSong.title, currentSong.artist);
+                    }
+                }
                 if (playerBinder.isPlaying()) {
                     startCoverRotation();
                 } else {
                     pauseCoverRotation();
-                }
-                // 春意盎然：服务连接时提取主色
-                // checkDynamicBgStyle 防时序：onServiceConnected 可能早于 onViewCreated 执行，
-                // 此时 dynamicBgEnabled 尚未初始化（false），直接判断会漏掉首次取色
-                checkDynamicBgStyle();
-                if (dynamicBgEnabled) {
-                    extractAndApplyMagicBgColor(currentSong.title, currentSong.artist);
                 }
             }
         }
@@ -3751,33 +3761,49 @@ public class MainFragment extends BaseFloatFragment {
      * 电台：favicon 直载 mini 封面 + 主色取色（电台 Tab 封面也是 favicon，取色与歌曲封面同链路）
      */
     private void loadMiniCoverAndColor(Song song, boolean colorEnabled) {
-        if (song == null || song.coverUrl == null || song.coverUrl.isEmpty()) {
-            miniCover.setImageResource(R.drawable.ic_music_icon);
-            if (colorEnabled) extractAndApplyMagicBgColor(song != null ? song.title : null, "电台", null);
-            return;
-        }
-        final String url = song.coverUrl;
+        if (song == null) return;
+        final String url = song.coverUrl != null ? song.coverUrl : "";
+        final String name = song.title != null ? song.title : "";
+        final android.content.Context ctx = getContext();
         executor.execute(() -> {
             android.graphics.Bitmap bmp = null;
             try {
-                bmp = com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(url);
-                if (bmp != null) {
-                    int size = Math.min(bmp.getWidth(), bmp.getHeight());
-                    android.graphics.Bitmap squared = android.graphics.Bitmap.createBitmap(
-                            bmp,
-                            (bmp.getWidth() - size) / 2,
-                            (bmp.getHeight() - size) / 2,
-                            size, size);
-                    android.graphics.Bitmap rounded = getScaledRoundedBitmap(squared, 42);
-                    runOnUi(() -> {
-                        if (!isActivityGone()) miniCover.setImageBitmap(rounded);
-                    });
+                // 优先级与台卡/播放页一致：本地台标 → URL 落盘缓存 → 网络（成功后落盘）
+                if (!name.isEmpty()) {
+                    bmp = com.jingxin.jingxinmusic.util.RadioBrowserApi.loadLocalLogo(name);
+                }
+                if (bmp == null && !url.isEmpty() && ctx != null) {
+                    bmp = com.jingxin.jingxinmusic.util.RadioBrowserApi.loadFavicon(ctx, url);
+                }
+                if (bmp == null && !url.isEmpty()) {
+                    bmp = com.jingxin.jingxinmusic.util.HttpUtil.getBitmap(url);
+                    if (bmp != null && ctx != null) {
+                        com.jingxin.jingxinmusic.util.RadioBrowserApi.saveFavicon(ctx, url,
+                                com.jingxin.jingxinmusic.util.HttpUtil.getBytes(url));
+                    }
                 }
             } catch (Exception e) {
                 bmp = null;
             }
+            if (bmp != null) {
+                int size = Math.min(bmp.getWidth(), bmp.getHeight());
+                android.graphics.Bitmap squared = android.graphics.Bitmap.createBitmap(
+                        bmp,
+                        (bmp.getWidth() - size) / 2,
+                        (bmp.getHeight() - size) / 2,
+                        size, size);
+                android.graphics.Bitmap rounded = getScaledRoundedBitmap(squared, 42);
+                runOnUi(() -> {
+                    if (!isActivityGone()) miniCover.setImageBitmap(rounded);
+                });
+            } else {
+                // 无台标：默认电台图标，不留上一首封面
+                runOnUi(() -> {
+                    if (!isActivityGone()) miniCover.setImageResource(R.drawable.ic_radio_station);
+                });
+            }
             if (colorEnabled) {
-                extractAndApplyMagicBgColor(song.title, "电台", bmp);
+                extractAndApplyMagicBgColor(name.isEmpty() ? null : name, "电台", bmp);
             }
         });
     }

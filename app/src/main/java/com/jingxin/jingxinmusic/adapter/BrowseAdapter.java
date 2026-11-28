@@ -279,15 +279,15 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     }
 
     /**
-     * 电台台标封面：favicon 网络直载，LRU 缓存键=URL，失败靠 FolderCoverView 画渐变+radio 图标占位
+     * 电台台标封面：本地台标优先再 favicon，LRU 缓存键=台名+URL，失败靠 FolderCoverView 画渐变+radio 图标占位
      */
     private void loadRadioFavicon(ViewHolder holder, int position, BrowseItem item) {
         if (context == null) return;
         String favicon = item.song != null ? item.song.coverUrl : null;
         String name = item.song != null ? item.song.title : "";
         boolean hasUrl = favicon != null && !favicon.isEmpty();
-        // 缓存键：有 URL 用 URL，无 URL（仅本地台标）用台名
-        String cacheKey = hasUrl ? favicon : ("logo:" + name);
+        // 缓存键：台名+URL 联合——本地台标按台名命中，多台共用同一 favicon URL 时不可互串
+        String cacheKey = name + "|" + (hasUrl ? favicon : "logo");
         Bitmap cached = coverCache.get(cacheKey);
         if (cached != null) {
             holder.ivCover.setImageBitmap(cached);
