@@ -164,26 +164,44 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
             // ① 磁盘缓存 covers/<标题>-<歌手>.jpg（跨会话持久，命中即回，不再重解内嵌）
             // ② 内嵌封面（useLocal=false 或 http 流跳过）：命中即存盘，供下次①直接命中
             // ③ 在线获取
+            // 低分缓存升级：短边 < 600 的旧缓存（当年酷狗 400px）先立即回填，同时重走②③，
+            // 取到更大的图就覆盖缓存再回填一次；≥600 的缓存直接用，不做无谓重取。
+            final String cacheName = Song.toFileName(song.title, song.artist) + ".jpg";
+            File fallbackFile = null;   // 低分缓存文件（重取失败/无更好图时的兑底）
+            int fallbackShort = 0;
+
             if (useLocal) {
                 // ① 磁盘缓存优先
                 File coverDir = context.getExternalFilesDir("covers");
                 if (coverDir != null) {
-                    String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
-                    File coverFile = new File(coverDir, coverName);
+                    File coverFile = new File(coverDir, cacheName);
                     if (coverFile.exists() && coverFile.length() > 0) {
-                        Bitmap bmp;
-                        if (reqWidth > 0 && reqHeight > 0) {
-                            bmp = BitmapUtil.decodeSampledFromFile(coverFile.getAbsolutePath(), reqWidth, reqHeight);
+                        int cachedShort = reqWidth > 0 ? shortSideOf(coverFile) : 0;
+                        boolean low = reqWidth > 0 && cachedShort > 0 && cachedShort < MIN_CACHE_SHORT_SIDE;
+                        if (!low) {
+                            Bitmap bmp = (reqWidth > 0 && reqHeight > 0)
+                                    ? BitmapUtil.decodeSampledFromFile(coverFile.getAbsolutePath(), reqWidth, reqHeight)
+                                    : android.graphics.BitmapFactory.decodeFile(coverFile.getAbsolutePath());
+                            if (bmp != null) {
+                                // 2 的幂采样可能解出超目标大图（如 2000px 原图），再收敛到请求尺寸控内存
+                                final Bitmap out = fitToRequest(bmp, reqWidth, reqHeight);
+                                uiHandler.post(() -> callback.onCoverLoaded(out));
+                                return;
+                            }
                         } else {
-                            bmp = android.graphics.BitmapFactory.decodeFile(coverFile.getAbsolutePath());
-                        }
-                        if (bmp != null) {
-                            uiHandler.post(() -> callback.onCoverLoaded(bmp));
-                            return;
+                            // 低分缓存：先秒回填（不等在线慢源），升级结果稍后覆盖
+                            fallbackFile = coverFile;
+                            fallbackShort = cachedShort;
+                            Bitmap cached = BitmapUtil.decodeSampledFromFile(
+                                    coverFile.getAbsolutePath(), reqWidth, reqHeight);
+                            if (cached != null) {
+                                final Bitmap out = fitToRequest(cached, reqWidth, reqHeight);
+                                uiHandler.post(() -> callback.onCoverLoaded(out));
+                            }
                         }
                     }
                 }
-                // ② 磁盘缺失：解音频内嵌封面。
+                // ② 磁盘缺失或低分：解音频内嵌封面。
                 //    WebDAV/B站/http 流：filePath 若是 http(s) URL，MediaMetadataRetriever 打开
                 //    需认证的 WebDAV 必 401，内部 ~3s×10 次重试后放弃，阻塞单线程 executor 30~60s，
                 //    后续恢复队列任务全排队（用户"目录点歌延迟 61 秒 + 旧实例迟到抢播"的根因）。
@@ -192,32 +210,37 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
                         && !song.filePath.startsWith("https://")) {
                     Bitmap embedded = CoverFetcher.extractEmbeddedCover(song.filePath, reqWidth, reqHeight);
                     if (embedded != null) {
-                        if (saveCache) {
-                            String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
-                            saveCoverToCache(context, coverName, embedded);
+                        // 同上：内嵌原图 2000+ 时不得把全尺寸位图带进播放页
+                        final Bitmap fitted = fitToRequest(embedded, reqWidth, reqHeight);
+                        if (fallbackFile == null || Math.min(fitted.getWidth(), fitted.getHeight()) > fallbackShort) {
+                            if (saveCache) saveCoverToCache(context, cacheName, fitted, true);
+                            uiHandler.post(() -> callback.onCoverLoaded(fitted));
                         }
-                        Bitmap finalBitmap = embedded;
-                        uiHandler.post(() -> callback.onCoverLoaded(finalBitmap));
+                        // 不比低分缓存好：保留已回填的缓存图，不降级
                         return;
                     }
                 }
             }
 
-            // 3. 在线获取
+            // ③ 在线获取
+            final File lowCache = fallbackFile;
+            final int lowShort = fallbackShort;
             String title = Song.cleanSongTitle(song.title, song.artist);
             String artist = "<unknown>".equals(song.artist) ? "" : song.artist;
             CoverFetcher.fetchCover(title, artist, new CoverFetcher.CoverCallback() {
                 @Override
                 public void onCoverFetched(Bitmap coverBitmap) {
-                    if (saveCache) {
-                        String coverName = Song.toFileName(song.title, song.artist) + ".jpg";
-                        saveCoverToCache(context, coverName, coverBitmap);
+                    if (lowCache != null
+                            && Math.min(coverBitmap.getWidth(), coverBitmap.getHeight()) <= lowShort) {
+                        return; // 在线源不比低分缓存好：已回填过缓存图，不降级
                     }
+                    if (saveCache) saveCoverToCache(context, cacheName, coverBitmap, lowCache != null);
                     uiHandler.post(() -> callback.onCoverLoaded(coverBitmap));
                 }
 
                 @Override
                 public void onError(String errorMessage) {
+                    if (lowCache != null) return; // 已回填低分缓存，不算失败
                     uiHandler.post(() -> callback.onCoverFailed());
                 }
             });
@@ -225,19 +248,68 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
     }
 
     /**
+     * 把解码结果收敛到请求尺寸上限：BitmapFactory 采样按 2 的幂，目标 1080 可能解出 1500~2000 大图
+     */
+    private static Bitmap fitToRequest(Bitmap bmp, int reqWidth, int reqHeight) {
+        if (bmp == null || reqWidth <= 0 || reqHeight <= 0) return bmp;
+        return BitmapUtil.scaleToMaxSize(bmp, Math.max(reqWidth, reqHeight));
+    }
+
+    /** 缓存短边低于此值视为低分图，重走内嵌/在线升级（600=改版前的全局限额，≥600 不折腾） */
+    private static final int MIN_CACHE_SHORT_SIDE = 600;
+
+    /** 读封面文件短边（只解边界不占内存）；读不到返回 0 */
+    private static int shortSideOf(File f) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            return Math.min(o.outWidth, o.outHeight);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
      * 将封面 Bitmap 保存到应用私有缓存目录
      */
     private static void saveCoverToCache(Context context, String coverName, Bitmap bitmap) {
+        saveCoverToCache(context, coverName, bitmap, false);
+    }
+
+    /**
+     * 保存封面到私有缓存目录
+     * @param overwrite true=低分缓存升级时覆盖（先写 .tmp 再 rename，POSIX 下原子替换，旧文件不丢）
+     */
+    private static void saveCoverToCache(Context context, String coverName, Bitmap bitmap, boolean overwrite) {
         File cacheDir = getCoverDir(context);
         if (cacheDir == null) return;
         File f = new File(cacheDir, coverName);
-        if (f.exists()) return;
+        if (f.exists() && !overwrite) return;
+        if (!overwrite) {
+            try {
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                fos.close();
+            } catch (Exception e) {
+                Log.e(TAG, "保存缓存封面失败: " + e.getMessage());
+            }
+            return;
+        }
+        File tmp = new File(cacheDir, coverName + ".tmp");
         try {
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
             bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
             fos.close();
+            if (!tmp.renameTo(f)) { // 替换失败：丢弃临时文件，旧缓存保持可用
+                Log.e(TAG, "升级缓存封面失败: rename 返回 false");
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
         } catch (Exception e) {
-            Log.e(TAG, "保存缓存封面失败: " + e.getMessage());
+            Log.e(TAG, "升级缓存封面失败: " + e.getMessage());
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
         }
     }
 }

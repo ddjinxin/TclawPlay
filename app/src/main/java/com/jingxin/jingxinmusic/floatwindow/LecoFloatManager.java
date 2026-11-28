@@ -525,6 +525,18 @@ public class LecoFloatManager {
         return floatCornerRadius;
     }
 
+    /**
+     * 悬浮窗宿主视图（windowContainer）：悬浮中且覆盖窗口仍挂载（token 有效）时返回，
+     * 供 PopupWindow 等做可靠锚点（悬浮切换期 fragment 视图会短暂脱挂，锚宿主最稳）；否则 null
+     */
+    public View getFloatHostView() {
+        if (isFloating.get() && windowContainer != null
+                && windowContainer.getWindowToken() != null) {
+            return windowContainer;
+        }
+        return null;
+    }
+
     public View findViewById(int id) {
         if (windowContainer != null) {
             return windowContainer.findViewById(id);

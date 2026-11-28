@@ -117,11 +117,21 @@ public class HttpUtil {
     }
 
     /**
-     * HTTP GET 请求，下载图片并返回 Bitmap
+     * HTTP GET 请求，下载图片并返回 Bitmap（默认上限 600px，列表封面用）
      * @param imageUrl 图片 URL
      * @return Bitmap，失败返回 null
      */
     public static Bitmap getBitmap(String imageUrl) {
+        return getBitmap(imageUrl, 600);
+    }
+
+    /**
+     * HTTP GET 请求，下载图片并返回 Bitmap（指定最大边长）
+     * @param imageUrl 图片 URL
+     * @param maxPx 最大边长像素（播放页封面 1080，列表缩略图 600）
+     * @return Bitmap，失败返回 null
+     */
+    public static Bitmap getBitmap(String imageUrl, int maxPx) {
         try {
             URL url = new URL(imageUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -141,7 +151,7 @@ public class HttpUtil {
             is.close();
             conn.disconnect();
             // 限制最大尺寸防止低内存设备 OOM
-            return com.jingxin.jingxinmusic.util.BitmapUtil.scaleToMaxSize(bitmap, 600);
+            return com.jingxin.jingxinmusic.util.BitmapUtil.scaleToMaxSize(bitmap, maxPx);
         } catch (Exception e) {
             Log.e(TAG, "下载图片失败: " + e.getMessage(), e);
             return null;

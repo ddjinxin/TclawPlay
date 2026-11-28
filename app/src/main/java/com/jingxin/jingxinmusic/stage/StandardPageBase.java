@@ -685,7 +685,7 @@ public class StandardPageBase extends StagePage {
         // 顶栏（同 applyButtonMargins 顶栏段：topMargin=系统栏+1%屏高，按钮三档×aspect）
         topBar.applyGeometry(width, height, false, h.density, h.systemTopInset);
         control.applyGeometry(height, width, false);
-        control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)));
+        control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
         // 标题：topMargin=1.6%屏高，字号 0.048×屏宽（歌手×0.7）
         title.applyScene(new SongTitleBar.TitleScene(
@@ -729,7 +729,7 @@ public class StandardPageBase extends StagePage {
     private void layoutLandscapeImpl(int width, int height) {
         topBarL.applyGeometry(width, height, true, h.density, h.systemTopInset);
         controlL.applyGeometry(height, width, true);
-        controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)));
+        controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
         // 标题：topMargin = calcTopBarHeight + 8dp，字号 0.048×65%宽
         int infoWidth = (int) (width * 0.65f);

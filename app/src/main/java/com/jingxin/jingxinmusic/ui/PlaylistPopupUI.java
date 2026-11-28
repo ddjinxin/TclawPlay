@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -294,6 +296,8 @@ public final class PlaylistPopupUI {
 
         int minEdge = Math.min(dm.widthPixels, dm.heightPixels);
         int width = Math.max((int) (minEdge * 0.42f), (int) (280 * density));
+        int fw = floatWidthPx();
+        if (fw > 0) width = Math.min(width, fw - (int) (32 * density));
         popup.setContentView(card);
         popup.setWidth(width);
         popup.setHeight(LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -303,7 +307,7 @@ public final class PlaylistPopupUI {
             popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         }
         if (anchor != null) {
-            popup.showAtLocation(anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
+            showPopupSafe(popup, anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
         }
         return new Panel(popup, card, 1f, density, night);
     }
@@ -311,13 +315,85 @@ public final class PlaylistPopupUI {
     /** 通用单列弹窗：列表装入限高 ScrollView → 贴左垂直居中展示；返回句柄供日夜换肤 */
     public static Panel showListPanel(Context ctx, View anchor, PopupWindow popup, LinearLayout container,
                                       LinearLayout list, float sf, boolean night, int maxListH) {
+        // 乐酷悬浮态：限高按悬浮窗算（弹窗是子窗口，超高会溢出到桌面）
+        int fh = floatHeightPx();
+        if (fh > 0) maxListH = Math.min(maxListH, (int) (fh * 0.85f));
         int width = attachList(ctx, container, list, sf, maxListH);
         float density = ctx.getResources().getDisplayMetrics().density;
         configure(popup, container, width, density, sf);
         if (anchor != null) {
-            popup.showAtLocation(anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
+            showPopupSafe(popup, anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
         }
         return new Panel(popup, container, sf, density, night);
+    }
+
+    // ==================== 乐酷悬浮态适配（安全出口 + 尺寸基准） ====================
+
+    /** 主线程调度器：悬浮过渡期锚点未就绪时按帧重试 */
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** 弹窗显示代次：新请求作废旧重试（过渡期连续开面板后开者胜，防叠双窗） */
+    private static int showGen = 0;
+
+    /** 乐酷悬浮窗口宽（px）；未悬浮返回 0 */
+    public static int floatWidthPx() {
+        return com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating()
+                ? com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().getFloatWidth()
+                : 0;
+    }
+
+    /** 乐酷悬浮窗口高（px）；未悬浮返回 0 */
+    public static int floatHeightPx() {
+        return com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating()
+                ? com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().getFloatHeight()
+                : 0;
+    }
+
+    /**
+     * 弹窗安全出口。
+     * 乐酷悬浮过渡期（fragment_container 被 removeView→重新 addView、Activity 重建重挂），
+     * anchor 的 windowToken 短暂为 null——PopupWindow 拿不到 token 会退化为整屏坐标系，
+     * 弹窗从桌面左缘起排（用户反馈的遮挡问题）。这里悬浮态优先锚到悬浮窗宿主
+     * （覆盖窗口本身，token 恒有效，定位/居中均在悬浮区坐标系）；宿主未就绪则按帧重试，
+     * 由代次号作废过期重试。普通模式锚 anchor 本身，行为与旧 showAtLocation 完全一致。
+     */
+    public static void showPopupSafe(PopupWindow popup, View anchor, int gravity, int x, int y) {
+        final int gen = ++showGen;
+        showImpl(popup, anchor, gravity, x, y, gen, 10);
+    }
+
+    private static void showImpl(final PopupWindow popup, final View anchor,
+                                 final int gravity, final int x, final int y, final int gen,
+                                 final int retries) {
+        View target = bestAnchor(anchor);
+        if (target != null) {
+            popup.showAtLocation(target, gravity, x, y);
+            return;
+        }
+        if (retries <= 0) {
+            // 兑底退回旧行为：普通模式理论走不到这；悬浮异常态放弃本次，用户重点一次即可
+            if (!com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating()
+                    && anchor != null) {
+                popup.showAtLocation(anchor, gravity, x, y);
+            }
+            return;
+        }
+        MAIN.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != showGen || popup.isShowing()) return; // 已被更新请求取代/已关
+                showImpl(popup, anchor, gravity, x, y, gen, retries - 1);
+            }
+        }, 50);
+    }
+
+    /** 选取可靠锚点：悬浮态锚悬浮窗宿主（fragment 视图过渡期不可信）；普通态锚 anchor */
+    private static View bestAnchor(View anchor) {
+        com.jingxin.jingxinmusic.floatwindow.LecoFloatManager fm =
+                com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance();
+        if (fm.isFloating()) {
+            return fm.getFloatHostView(); // 未挂载时 null：等下一轮
+        }
+        return (anchor != null && anchor.isAttachedToWindow()) ? anchor : null;
     }
 
     /** 把已有内容视图包成可换肤句柄（自定义结构弹窗用） */
@@ -327,12 +403,15 @@ public final class PlaylistPopupUI {
 
     // ==================== 视觉构件（与首页同规格） ====================
 
-    /** 缩放系数：竖屏 0.0188 / 横屏 0.03 屏高锚点，基准 16sp；所有弹窗共用同一字号（超高内容交给列表滚动） */
+    /** 缩放系数：竖屏 0.0188 / 横屏 0.03 屏高锚点，基准 16sp；所有弹窗共用同一字号（超高内容交给列表滚动）。
+     *  乐酷悬浮态按悬浮窗高度计算，弹窗尺寸不超出悬浮区（下限 1 保证可读） */
     public static float scale(Context ctx) {
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         int viewH = dm.heightPixels;
+        int fh = floatHeightPx();
+        if (fh > 0) viewH = fh;
         float basePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, dm);
-        boolean landscape = dm.widthPixels > viewH * 1.2f;
+        boolean landscape = dm.widthPixels > dm.heightPixels * 1.2f;
         return Math.max(1f, viewH * (landscape ? 0.03f : 0.0188f) / basePx);
     }
 
@@ -489,11 +568,15 @@ public final class PlaylistPopupUI {
         return Math.min(need, maxWidth(ctx));
     }
 
-    /** 弹窗最大宽：横屏（宽>1.2×高）= 1/3 屏宽；竖屏 = 1/2 屏宽 */
+    /** 弹窗最大宽：横屏（宽>1.2×高）= 1/3 屏宽；竖屏 = 1/2 屏宽。
+     *  乐酷悬浮态以悬浮窗宽为基准，弹窗不得宽过悬浮区（子窗口溢出会画到桌面上） */
     public static int maxWidth(Context ctx) {
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        int base = dm.widthPixels;
+        int fw = floatWidthPx();
+        if (fw > 0) base = fw;
         return dm.widthPixels > dm.heightPixels * 1.2f
-                ? dm.widthPixels / 3 : dm.widthPixels / 2;
+                ? base / 3 : base / 2;
     }
 
     /** 选项可用最大宽（=弹窗最大宽 - 容器左右 padding - 项左右 margin），供 equalize 限宽 */

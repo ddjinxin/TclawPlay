@@ -35,6 +35,10 @@ public class CoverSceneHelper {
     // 普通手机窗口系统已把内容垫在状态栏下方=0；PlayerFragment 赋值，车机全屏时也为0）
     public int systemTopInset = 0;
 
+    // 底部系统栏有效避让高度（导航栏 / 底置状态栏，折算规则同 systemTopInset；
+    // 普通窗口已被系统垫起时为0）
+    public int systemBottomInset = 0;
+
     public CoverSceneHelper(FrameLayout rootLayout, SpectrumView spectrumView, float density) {
         this.rootLayout = rootLayout;
         this.spectrumView = spectrumView;

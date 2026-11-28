@@ -651,7 +651,7 @@ public class ImmersivePageV2 extends StagePage {
     private void layoutPortraitImpl(int width, int height) {
         topBarView.applyGeometry(width, height, false, h.density, h.systemTopInset);
         control.applyGeometry(height, width, false);
-        control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)));
+        control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
         // 顶部封面层：一律 43%（与旧版 applyPortraitImmersiveCoverHeight 逐字对齐，
         // 不分皮肤）。此前误加 auroraSkin 全屏铺底分支（曲解旧"光晕=blur全屏"语义——
@@ -679,7 +679,7 @@ public class ImmersivePageV2 extends StagePage {
     private void layoutLandscapeImpl(int width, int height) {
         topBarViewL.applyGeometry(width, height, true, h.density, h.systemTopInset);
         controlL.applyGeometry(height, width, true);
-        controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)));
+        controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
         int infoWidth = (int) (width * 0.55f);
         int topBarH = h.calcTopBarHeight(height, width, true);

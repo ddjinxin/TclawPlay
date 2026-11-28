@@ -156,6 +156,8 @@ public class PlayerFragment extends BaseFloatFragment {
     private CoverSceneHelper sceneHelper;
     /** insets 原始顶部值（未折算，供 onResume 重算避让策略用） */
     private int lastRawTopInset = -1;
+    /** insets 原始底部值（导航栏/底置状态栏，未折算） */
+    private int lastRawBottomInset = -1;
     private com.jingxin.jingxinmusic.stage.ClassicPageV2 classicV2Page; // 经典
     private com.jingxin.jingxinmusic.stage.ImmersivePageV2 immersiveV2Page; // 沉浸
     private com.jingxin.jingxinmusic.stage.RecordPageV2 recordV2Page; // 唱机
@@ -1258,30 +1260,40 @@ public class PlayerFragment extends BaseFloatFragment {
         // V2 页面未 install → 频谱未建立/歌词字段 null → onLyricModeChanged NPE 崩溃）
         initCurrentSceneHolder();
 
-        // 监听系统窗口 insets，获取状态栏实际高度（车机全屏时为0）
+        // 监听系统窗口 insets，获取状态栏/导航栏实际高度（车机全屏时为0）
         // 存入 sceneHelper 的已是折叠后的有效避让值（普通手机窗口系统已垫下 → 0，见 StatusBarAvoid）
         rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
-            int topInset;
+            int topInset, bottomInset;
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 // API 30+：使用新 API，Android 16 edge-to-edge 模式下更可靠
                 topInset = insets.getInsets(android.view.WindowInsets.Type.systemBars()).top;
+                bottomInset = insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom;
             } else {
                 // API 21-29：使用兼容 API
                 topInset = insets.getSystemWindowInsetTop();
+                bottomInset = insets.getSystemWindowInsetBottom();
             }
             lastRawTopInset = topInset;
-            int effectiveInset = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveTopInset(v, topInset);
-            if (sceneHelper.systemTopInset != effectiveInset) {
-                sceneHelper.systemTopInset = effectiveInset;
-                // inset 变化时重新布局，让 applyButtonMargins 生效
-                v.requestLayout();
+            lastRawBottomInset = bottomInset;
+            int effectiveTop = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveTopInset(v, topInset);
+            int effectiveBottom = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveBottomInset(v, bottomInset);
+            if (sceneHelper.systemTopInset != effectiveTop
+                    || sceneHelper.systemBottomInset != effectiveBottom) {
+                sceneHelper.systemTopInset = effectiveTop;
+                sceneHelper.systemBottomInset = effectiveBottom;
+                // 根布局尺寸未必变化（仅窗口位置变了），onLayoutChange 不触发，
+                // 必须主动重排让顶栏/底栏避让生效；post 避开 insets 分发过程中的布局递归
+                v.post(() -> {
+                    if (isActivityGone()) return;
+                    sceneLayout(getLayoutWidth(), getAvailableScreenHeight());
+                });
             }
             return insets;
         });
     }
 
     /**
-     * 顶部避让重算（onResume 与全局布局回调共用）：
+     * 系统栏避让重算（onResume 与全局布局回调共用）：
      * 主动从 rootWindowInsets 拉取原始 inset，不依赖回调是否触发过（部分 ROM
      * 非 edge-to-edge 窗口 insets 事件被上层消费，lastRawTopInset 停在 -1）；
      * 沉浸切换时窗口从 y=65 挪到 y=0 有布局延迟，onResume 同步测getLocationOnScreen
@@ -1289,25 +1301,40 @@ public class PlayerFragment extends BaseFloatFragment {
      */
     private void refreshTopAvoidance() {
         if (isActivityGone() || sceneHelper == null || mRootView == null) return;
-        int rawInset = lastRawTopInset;
+        int rawTop = lastRawTopInset;
+        int rawBottom = lastRawBottomInset;
         try {
             android.view.WindowInsets wi =
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M
                             ? mRootView.getRootWindowInsets() : null;
             if (wi != null) {
-                rawInset = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
-                        ? wi.getInsets(android.view.WindowInsets.Type.systemBars()).top
-                        : wi.getSystemWindowInsetTop();
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    rawTop = wi.getInsets(android.view.WindowInsets.Type.systemBars()).top;
+                    rawBottom = wi.getInsets(android.view.WindowInsets.Type.systemBars()).bottom;
+                } else {
+                    rawTop = wi.getSystemWindowInsetTop();
+                    rawBottom = wi.getSystemWindowInsetBottom();
+                }
             }
         } catch (Exception ignored) {}
-        if (rawInset >= 0 && rawInset != lastRawTopInset) lastRawTopInset = rawInset;
-        if (rawInset >= 0) {
-            int effectiveInset = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveTopInset(mRootView, rawInset);
-            if (sceneHelper.systemTopInset != effectiveInset) {
-                sceneHelper.systemTopInset = effectiveInset;
-                sceneLayout(getLayoutWidth(), getAvailableScreenHeight());
+        if (rawTop >= 0 && rawTop != lastRawTopInset) lastRawTopInset = rawTop;
+        if (rawBottom >= 0 && rawBottom != lastRawBottomInset) lastRawBottomInset = rawBottom;
+        boolean changed = false;
+        if (rawTop >= 0) {
+            int effectiveTop = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveTopInset(mRootView, rawTop);
+            if (sceneHelper.systemTopInset != effectiveTop) {
+                sceneHelper.systemTopInset = effectiveTop;
+                changed = true;
             }
         }
+        if (rawBottom >= 0) {
+            int effectiveBottom = com.jingxin.jingxinmusic.util.StatusBarAvoid.effectiveBottomInset(mRootView, rawBottom);
+            if (sceneHelper.systemBottomInset != effectiveBottom) {
+                sceneHelper.systemBottomInset = effectiveBottom;
+                changed = true;
+            }
+        }
+        if (changed) sceneLayout(getLayoutWidth(), getAvailableScreenHeight());
     }
 
     /**
@@ -1525,17 +1552,22 @@ public class PlayerFragment extends BaseFloatFragment {
         }
 
         boolean preferLocal = SettingsFragment.isLocalCoverPriority(requireContext());
-        com.jingxin.jingxinmusic.util.CoverLoader.load(requireContext(), song, 600, 600,
+        // 封面请求尺寸跟随屏幕宽度（横屏沉浸右封面≈屏高）：600~1080 自适应，小屏不白占内存
+        int coverReq = Math.max(600, Math.min(1080,
+                getResources().getDisplayMetrics().widthPixels));
+        // 低分缓存升级会二次回填：晚到的回调若已切歌必须丢弃（防旧封面盖新歌）
+        final com.jingxin.jingxinmusic.model.Song reqSong = song;
+        com.jingxin.jingxinmusic.util.CoverLoader.load(requireContext(), song, coverReq, coverReq,
                 true, preferLocal, executor, new com.jingxin.jingxinmusic.util.CoverLoader.CoverCallback() {
             @Override
             public void onCoverLoaded(Bitmap bitmap) {
-                if (isActivityGone()) return;
+                if (isActivityGone() || reqSong != song) return;
                 setCoverBitmap(bitmap);
             }
 
             @Override
             public void onCoverFailed() {
-                if (isActivityGone()) return;
+                if (isActivityGone() || reqSong != song) return;
                 // 所有封面来源都失败，用默认封面图标生成模糊背景
                 applyDefaultCoverBlur();
             }
@@ -2149,7 +2181,7 @@ public class PlayerFragment extends BaseFloatFragment {
             lyricSearchPopup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         }
         lyricSearchPopup.setElevation(8 * density * sf);
-        lyricSearchPopup.showAtLocation(mRootView,
+        PlaylistPopupUI.showPopupSafe(lyricSearchPopup, mRootView,
                 android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
         activePanel = PlaylistPopupUI.panel(lyricSearchPopup, container, sf, density, isNightMode);
 

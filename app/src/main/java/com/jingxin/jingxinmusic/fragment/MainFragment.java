@@ -2143,9 +2143,12 @@ public class MainFragment extends BaseFloatFragment {
         android.util.DisplayMetrics dm = requireContext().getResources().getDisplayMetrics();
         float density = dm.density;
         int viewH = dm.heightPixels;
+        // 乐酷悬浮态按悬浮窗高度算缩放（与 PlaylistPopupUI.scale 同基准），弹窗不超出悬浮区
+        int fh = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatHeightPx();
+        if (fh > 0) viewH = fh;
         float basePx = android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_SP, 16, dm);
-        boolean landscape = dm.widthPixels > viewH * 1.2f;
+        boolean landscape = dm.widthPixels > dm.heightPixels * 1.2f;
         float sf = Math.max(1f, viewH * (landscape ? 0.03f : 0.0188f) / basePx);
         float heightFactor = 20f + 18f * 1.33f + 12f
                 + itemCount * (16f * 1.33f + 28f + 8f);
@@ -2292,6 +2295,13 @@ public class MainFragment extends BaseFloatFragment {
             if (tag instanceof Integer) max = Math.max(max, (Integer) tag);
         }
         if (max <= 0) return;
+        // 乐酷悬浮态：限宽按悬浮窗算，长文本项不得把面板撑出悬浮区
+        int fw = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatWidthPx();
+        if (fw > 0) {
+            int cap = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.maxWidth(requireContext())
+                    - (int) (20 * getResources().getDisplayMetrics().density);
+            if (max > cap) max = cap;
+        }
         for (int i = 0; i < list.getChildCount(); i++) {
             View c = list.getChildAt(i);
             Object tag = c.getTag();
@@ -2352,6 +2362,9 @@ public class MainFragment extends BaseFloatFragment {
         } else {
             maxListH = (int) (getResources().getDisplayMetrics().heightPixels * 0.80f);
         }
+        // 乐酷悬浮态：兜底限高按悬浮窗算（流光线锚定路径的坐标本就在悬浮区内，无需干预）
+        int fh = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatHeightPx();
+        if (fh > 0) maxListH = Math.min(maxListH, (int) (fh * 0.85f));
 
         android.widget.ScrollView scroller = new android.widget.ScrollView(ctx);
         scroller.setFillViewport(false);
@@ -2389,13 +2402,35 @@ public class MainFragment extends BaseFloatFragment {
                     android.graphics.Color.TRANSPARENT));
         }
         popup.setElevation(8 * density * sf);
+        // 乐酷悬浮态：弹窗限宽按悬浮窗算，防子窗口溢出到桌面
+        int fw = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatWidthPx();
+        if (fw > 0) {
+            int cap = Math.min(fw - (int) (16 * density),
+                    com.jingxin.jingxinmusic.ui.PlaylistPopupUI.maxWidth(ctx));
+            container.measure(android.view.View.MeasureSpec.makeMeasureSpec(cap,
+                            android.view.View.MeasureSpec.AT_MOST),
+                    android.view.View.MeasureSpec.makeMeasureSpec(0,
+                            android.view.View.MeasureSpec.UNSPECIFIED));
+            popup.setWidth(Math.min(container.getMeasuredWidth(), cap));
+        }
         if (rootLayout != null) {
+            // 乐酷悬浮态：popupTopY 是屏幕坐标，showAtLocation 的 y 相对父窗口——
+            // 用 rootLayout 屏幕坐标与窗口坐标差值补偏移，否则整体下移悬浮区 top
+            int winTop = 0;
+            if (com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating()
+                    && rootLayout.isAttachedToWindow()) {
+                int[] sLoc = new int[2], wLoc = new int[2];
+                rootLayout.getLocationOnScreen(sLoc);
+                rootLayout.getLocationInWindow(wLoc);
+                winTop = sLoc[1] - wLoc[1];
+            }
             if (popupTopY >= 0) {
                 // 精确锚定：贴左，顶边 = 上流光线下缘 + 5px（Gravity.TOP 坐标即屏顶偏移）
-                popup.showAtLocation(rootLayout,
-                        android.view.Gravity.START | android.view.Gravity.TOP, 0, popupTopY);
+                com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showPopupSafe(popup, rootLayout,
+                        android.view.Gravity.START | android.view.Gravity.TOP, 0,
+                        Math.max(0, popupTopY - winTop));
             } else {
-                popup.showAtLocation(rootLayout,
+                com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showPopupSafe(popup, rootLayout,
                         android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
             }
         }
@@ -2471,8 +2506,20 @@ public class MainFragment extends BaseFloatFragment {
                     android.graphics.Color.TRANSPARENT));
         }
         popup.setElevation(8 * getResources().getDisplayMetrics().density * sf);
+        // 乐酷悬浮态：限宽按悬浮窗算（wrap 内容也不得溢出悬浮区）
+        float dens = getResources().getDisplayMetrics().density;
+        int fw = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatWidthPx();
+        if (fw > 0 && container != null) {
+            int cap = Math.min(fw - (int) (16 * dens),
+                    com.jingxin.jingxinmusic.ui.PlaylistPopupUI.maxWidth(ctx));
+            container.measure(android.view.View.MeasureSpec.makeMeasureSpec(cap,
+                            android.view.View.MeasureSpec.AT_MOST),
+                    android.view.View.MeasureSpec.makeMeasureSpec(0,
+                            android.view.View.MeasureSpec.UNSPECIFIED));
+            popup.setWidth(Math.min(container.getMeasuredWidth(), cap));
+        }
         if (rootLayout != null) {
-            popup.showAtLocation(rootLayout,
+            com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showPopupSafe(popup, rootLayout,
                     android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
         }
         // 日夜切换时还在展示则原地刷新配色
@@ -2807,7 +2854,11 @@ public class MainFragment extends BaseFloatFragment {
         float density = getResources().getDisplayMetrics().density;
         int minEdge = Math.min(getResources().getDisplayMetrics().widthPixels,
                 getResources().getDisplayMetrics().heightPixels);
-        popup.setWidth(Math.max((int) (minEdge * 0.42f), (int) (280 * density)));
+        int width = Math.max((int) (minEdge * 0.42f), (int) (280 * density));
+        // 乐酷悬浮态：限宽按悬浮窗算，防输入卡溢出悬浮区
+        int fw = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.floatWidthPx();
+        if (fw > 0) width = Math.min(width, fw - (int) (32 * density));
+        popup.setWidth(width);
         popup.setHeight(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
         popup.setFocusable(true);
         popup.setOutsideTouchable(true);
@@ -2816,7 +2867,7 @@ public class MainFragment extends BaseFloatFragment {
                     android.graphics.Color.TRANSPARENT));
         }
         if (rootLayout != null) {
-            popup.showAtLocation(rootLayout,
+            com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showPopupSafe(popup, rootLayout,
                     android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL, 0, 0);
         }
         // 日夜切换时还在展示则原地刷新配色（输入卡与面板菜单同机制）

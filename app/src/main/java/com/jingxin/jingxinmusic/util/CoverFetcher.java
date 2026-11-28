@@ -68,7 +68,7 @@ public class CoverFetcher {
                     continue;
                 }
 
-                Bitmap coverBitmap = HttpUtil.getBitmap(coverUrl);
+                Bitmap coverBitmap = HttpUtil.getBitmap(coverUrl, 1080); // 播放页封面上限；列表封面仍走默认 600
                 if (coverBitmap == null) {
                     Log.e(TAG, sourceName + "下载封面失败（第" + (retry + 1) + "次）");
                     if (retry < maxRetries - 1) Thread.sleep(3000);
@@ -126,7 +126,8 @@ public class CoverFetcher {
                 JSONObject transParam = song.getJSONObject("trans_param");
                 if (transParam.has("union_cover")) {
                     String coverUrl = transParam.getString("union_cover");
-                    coverUrl = coverUrl.replace("{size}", "400");
+                    // 源端尺寸 400→800：播放页横屏封面≈屏高，400px 要放大 2.7 倍
+                    coverUrl = coverUrl.replace("{size}", "800");
                     return coverUrl;
                 }
             }
