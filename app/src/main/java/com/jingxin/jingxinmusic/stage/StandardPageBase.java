@@ -350,8 +350,9 @@ public class StandardPageBase extends StagePage {
         if (hb.getCover() != null) {
             onCoverArrived(hb.getCover(), landscape);
         } else {
-            cover.setImageResource(R.mipmap.ic_launcher);
-            coverL.setImageResource(R.mipmap.ic_launcher);
+            // 无封面兜底：与首页目录页同款耳机封面（品牌图标专属启动器位）
+            cover.setImageResource(R.drawable.ic_music_icon);
+            coverL.setImageResource(R.drawable.ic_music_icon);
         }
         if (hb.getLyricData() != null) {
             lyric.setLyricData(hb.getLyricData());

@@ -917,9 +917,11 @@ public class PlayerFragment extends BaseFloatFragment {
     private void playSongAt(int delta) {
         if (bound && playerBinder != null) {
             int curIdx = playerBinder.getCurrentIndex();
-            int newIdx = curIdx + delta;
             java.util.List<Song> playlist = playerBinder.getPlaylist();
-            if (playlist != null && newIdx >= 0 && newIdx < playlist.size()) {
+            if (playlist != null && !playlist.isEmpty()) {
+                // 列表首尾循环：轮播卡片越过列表末端/首端时回到另一头（与卡片显示一致）
+                int size = playlist.size();
+                int newIdx = ((curIdx + delta) % size + size) % size;
                 Song newSong = playlist.get(newIdx);
                 // 同步 allSongs 中的 position
                 if (allSongs != null) {
@@ -1575,14 +1577,14 @@ public class PlayerFragment extends BaseFloatFragment {
     }
 
     /**
-     * 将品牌图标(ic_launcher)转为Bitmap并设置模糊背景
+     * 将默认耳机封面(ic_music_icon，与首页目录页同款)转为Bitmap并设置模糊背景
      * 确保无在线封面时播放页面也有模糊背景效果
      */
     private void applyDefaultCoverBlur() {
         if (isActivityGone()) return;
         executor.execute(() -> {
             try {
-                Drawable drawable = ContextCompat.getDrawable(requireContext(), R.mipmap.ic_launcher);
+                Drawable drawable = ContextCompat.getDrawable(requireContext(), R.drawable.ic_music_icon);
                 if (drawable == null) return;
                 // 矢量图需要指定尺寸转为Bitmap
                 int size = 256;
@@ -1591,7 +1593,7 @@ public class PlayerFragment extends BaseFloatFragment {
                 drawable.setBounds(0, 0, size, size);
                 drawable.draw(canvas);
                 if (!isActivityGone()) {
-                    uiHandler.post(() -> setCoverBitmap(bitmap));
+                    uiHandler.post(() -> setCoverBitmap(bitmap, true));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "默认封面模糊背景生成失败", e);
@@ -1600,10 +1602,19 @@ public class PlayerFragment extends BaseFloatFragment {
     }
 
     private void setCoverBitmap(Bitmap bitmap) {
+        setCoverBitmap(bitmap, false);
+    }
+
+    /** @param placeholder true=默认占位图（品牌图标），不交给轮播卡片墙，避免低清图被放大 */
+    private void setCoverBitmap(Bitmap bitmap, boolean placeholder) {
         if (bitmap == null || isActivityGone()) return;
         hasCoverLoaded = true;
         syncSceneState();
         currentScene.setCover(bitmap);
+        // 轮播卡片墙：当前曲先显示播放器封面，免等磁盘缓存解码（缓存仍由页面 adapter 自管）
+        if (!placeholder && carouselV2Page != null && song != null) {
+            carouselV2Page.offerPlayerCover(song, bitmap);
+        }
         // Hub 封面通道广播（独立页订阅；旧页直调路径不变，双轨互不影响）
         stateHub.setCover(bitmap);
         // 通知 Service 更新 MediaSession metadata（含封面）

@@ -83,6 +83,28 @@ public class CoverLoader {
     }
 
     /**
+     * 同步读取磁盘缓存（不触网、不解内嵌、不落盘）：命中即返回按请求尺寸解码的位图。
+     * 供轮播等首帧场景先上真实封面，避免"默认封面闪一下才换成正常封面"；
+     * 未命中返回 null，由调用方决定是否贴占位图。
+     */
+    public static Bitmap loadFromDiskCache(Context context, Song song, int reqWidth, int reqHeight) {
+        if (context == null || song == null || song.title == null) return null;
+        if (song.sourceType == Song.SOURCE_RADIO) return null; // 电台走台标分支
+        try {
+            File coverDir = context.getExternalFilesDir("covers");
+            if (coverDir == null) return null;
+            File f = new File(coverDir, Song.toFileName(song.title, song.artist) + ".jpg");
+            if (!f.exists() || f.length() == 0) return null;
+            Bitmap bmp = (reqWidth > 0 && reqHeight > 0)
+                    ? BitmapUtil.decodeSampledFromFile(f.getAbsolutePath(), reqWidth, reqHeight)
+                    : android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+            return fitToRequest(bmp, reqWidth, reqHeight);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
      * 异步加载封面：内嵌 → 缓存 → 在线
      *
      * @param context     Context
@@ -177,7 +199,11 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
                     File coverFile = new File(coverDir, cacheName);
                     if (coverFile.exists() && coverFile.length() > 0) {
                         int cachedShort = reqWidth > 0 ? shortSideOf(coverFile) : 0;
-                        boolean low = reqWidth > 0 && cachedShort > 0 && cachedShort < MIN_CACHE_SHORT_SIDE;
+                        // 只有缓存明显小于本次请求（要更大图）且低于全局下限时才升级重取；
+                        // 请求本身比缓存小（轮播/迷你栏）直接命中，避免"缓存够用还每次重拉"
+                        boolean low = reqWidth > 0 && cachedShort > 0
+                                && cachedShort < MIN_CACHE_SHORT_SIDE
+                                && cachedShort < reqWidth;
                         if (!low) {
                             Bitmap bmp = (reqWidth > 0 && reqHeight > 0)
                                     ? BitmapUtil.decodeSampledFromFile(coverFile.getAbsolutePath(), reqWidth, reqHeight)
@@ -208,15 +234,24 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
                 //    HTTP URL 本就没有可靠的"内嵌封面"通道，直接跳过走在线。
                 if (song.filePath != null && !song.filePath.startsWith("http://")
                         && !song.filePath.startsWith("https://")) {
-                    Bitmap embedded = CoverFetcher.extractEmbeddedCover(song.filePath, reqWidth, reqHeight);
+                    // 解码尺寸与落盘尺寸解耦：回调用请求尺寸，落盘用 ≥600 的高清版。
+                    // 否则轮播/迷你栏等小尺寸请求会把共享磁盘缓存写成低分图，
+                    // 之后每次加载都判低分重走内嵌/在线（“每切一首歌都重新拉封面”的根因）。
+                    final int cacheW = cacheSide(reqWidth);
+                    final int cacheH = cacheSide(reqHeight);
+                    Bitmap embedded = CoverFetcher.extractEmbeddedCover(song.filePath, cacheW, cacheH);
                     if (embedded != null) {
-                        // 同上：内嵌原图 2000+ 时不得把全尺寸位图带进播放页
-                        final Bitmap fitted = fitToRequest(embedded, reqWidth, reqHeight);
-                        if (fallbackFile == null || Math.min(fitted.getWidth(), fitted.getHeight()) > fallbackShort) {
-                            if (saveCache) saveCoverToCache(context, cacheName, fitted, true);
+                        int embeddedShort = Math.min(embedded.getWidth(), embedded.getHeight());
+                        if (fallbackFile == null || embeddedShort > fallbackShort) {
+                            // 先落盘（压缩在缩放前完成，避免两份大图同时常驻内存）
+                            if (saveCache) saveCoverToCache(context, cacheName, embedded, true);
+                            // 同上：内嵌原图 2000+ 时不得把全尺寸位图带进播放页
+                            final Bitmap fitted = fitToRequest(embedded, reqWidth, reqHeight);
                             uiHandler.post(() -> callback.onCoverLoaded(fitted));
+                        } else {
+                            // 不比低分缓存好：释放解码结果（fit 前回收，保留已回填的缓存图，不降级）
+                            embedded.recycle();
                         }
-                        // 不比低分缓存好：保留已回填的缓存图，不降级
                         return;
                     }
                 }
@@ -257,6 +292,11 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
 
     /** 缓存短边低于此值视为低分图，重走内嵌/在线升级（600=改版前的全局限额，≥600 不折腾） */
     private static final int MIN_CACHE_SHORT_SIDE = 600;
+
+    /** 落盘尺寸：请求尺寸小于下限时抬到下限，保证共享磁盘缓存不被小图污染 */
+    private static int cacheSide(int req) {
+        return req > 0 ? Math.max(req, MIN_CACHE_SHORT_SIDE) : 0;
+    }
 
     /** 读封面文件短边（只解边界不占内存）；读不到返回 0 */
     private static int shortSideOf(File f) {

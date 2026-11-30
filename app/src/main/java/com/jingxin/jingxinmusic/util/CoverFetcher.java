@@ -19,8 +19,13 @@ import java.util.concurrent.Executors;
  */
 public class CoverFetcher {
     private static final String TAG = "CoverFetcher";
-    
-    private static ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    /** 在线取图小池：网格/轮播预载/播放页并发请求需同时消化；单线程时一首歌
+     *  最多 6 次尝试×超时+间隔独占队列一分钟以上，后到格子长期挂耳机图标 */
+    private static final ExecutorService executor = Executors.newFixedThreadPool(3);
+
+    /** 在线源单次失败后的重试间隔：原 3 秒在列表密集请求时把队列堵死 */
+    private static final long RETRY_DELAY_MS = 1000;
     
     /**
      * 封面获取回调接口
@@ -64,21 +69,21 @@ public class CoverFetcher {
                 String coverUrl = urlSupplier.call();
                 if (coverUrl == null || coverUrl.isEmpty()) {
                     Log.e(TAG, sourceName + "未找到封面 URL（第" + (retry + 1) + "次）");
-                    if (retry < maxRetries - 1) Thread.sleep(3000);
+                    if (retry < maxRetries - 1) Thread.sleep(RETRY_DELAY_MS);
                     continue;
                 }
 
                 Bitmap coverBitmap = HttpUtil.getBitmap(coverUrl, 1080); // 播放页封面上限；列表封面仍走默认 600
                 if (coverBitmap == null) {
                     Log.e(TAG, sourceName + "下载封面失败（第" + (retry + 1) + "次）");
-                    if (retry < maxRetries - 1) Thread.sleep(3000);
+                    if (retry < maxRetries - 1) Thread.sleep(RETRY_DELAY_MS);
                     continue;
                 }
 
                 return coverBitmap;
             } catch (Exception e) {
                 Log.e(TAG, sourceName + "封面获取异常（第" + (retry + 1) + "次）: " + e.getMessage());
-                try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(RETRY_DELAY_MS); } catch (InterruptedException ignored) {}
             }
         }
         return null;

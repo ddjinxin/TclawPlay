@@ -81,6 +81,13 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Set<String> loadingCovers = new HashSet<>();
 
+    /** 在线取图失败重试：key→已重试次数；达到上限后在下次重绑时重置。
+     *  修复失败后永不重拉（耳机图标长期挂住）：失败后延迟重试一轮，两轮皆败才放弃 */
+    private final java.util.Map<String, Integer> failedRetries = new java.util.HashMap<>();
+    private static final int MAX_ONLINE_RETRY = 2;
+    private static final long ONLINE_RETRY_DELAY_MS = 30_000L;
+    private static final android.os.Handler retryHandler = new android.os.Handler(Looper.getMainLooper());
+
     /** 进程级封面内存缓存：重建视图/滚动重绑时秒开封面，避免"默认→异步"闪烁 */
     private static final android.util.LruCache<String, Bitmap> coverCache =
             new android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
@@ -426,6 +433,14 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             return;
         }
 
+        // 在线重试达上限：本轮不再打网络，保持耳机图标（重新进入页面/重启后重置）
+        Integer tried = failedRetries.get(coverKey);
+        if (tried != null && tried >= MAX_ONLINE_RETRY) {
+            holder.ivCover.setImageResource(R.drawable.ic_music_icon);
+            holder.ivCover.setBackground(ThemeColors.cardGradient(isNightMode));
+            return;
+        }
+
         // 默认封面：耳机图标，背景渐变跟随主题
         holder.ivCover.setImageResource(R.drawable.ic_music_icon);
         holder.ivCover.setBackground(ThemeColors.cardGradient(isNightMode));
@@ -435,7 +450,7 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             loadingCovers.add(coverKey);
         }
 
-        int pos = holder.getAdapterPosition();
+        final int pos = holder.getAdapterPosition();
 
         coverExecutor.execute(() -> {
             Bitmap coverBitmap = null;
@@ -535,8 +550,78 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
                 @Override
                 public void onError(String errorMessage) {
                     synchronized (loadingCovers) { loadingCovers.remove(coverKey); }
+                    // 失败重试：30 秒后自动再试一轮（最多 2 轮），避免耳机图标长期挂住；
+                    // 成功后直接刷新挂耳机的那个格子（holder/pos 竞态用绑定位置校验防护）
+                    Integer roundBox = failedRetries.get(coverKey);
+                    int round = roundBox != null ? roundBox : 0;
+                    if (round >= MAX_ONLINE_RETRY) return;
+                    failedRetries.put(coverKey, round + 1);
+                    retryHandler.postDelayed(() -> {
+                        // 进程级缓存已命中（其他页面拉到了）就不重试
+                        if (coverCache.get(coverKey) != null) {
+                            failedRetries.remove(coverKey);
+                            return;
+                        }
+                        // 仍需拉取：直接打在线链，成功则按标准链路入盘/入缓存
+                        loadOnlineCoverOnly(songTitle, item, holder, pos);
+                    }, ONLINE_RETRY_DELAY_MS);
                 }
             });
+        });
+    }
+
+    /** 失败重试专用：跳过内嵌/磁盘（前轮已确 miss），只补一次在线获取 */
+    private void loadOnlineCoverOnly(String songTitle, BrowseItem item, ViewHolder holder, int pos) {
+        if (context == null || item == null) return;
+        String coverKey = songTitle;
+        String onlineArtist = item.song != null && !"<unknown>".equals(item.song.artist)
+                ? item.song.artist : "";
+        String searchTitle = item.song != null
+                ? Song.cleanSongTitle(songTitle, onlineArtist) : songTitle;
+        CoverFetcher.fetchCover(searchTitle, onlineArtist, new CoverFetcher.CoverCallback() {
+            @Override
+            public void onCoverFetched(Bitmap coverBitmap) {
+                try {
+                    File coverDir = CoverLoader.getCoverDir(context);
+                    if (coverDir != null) {
+                        coverDir.mkdirs();
+                        String coverName = Song.toFileName(songTitle, onlineArtist) + ".jpg";
+                        File coverFile = new File(coverDir, coverName);
+                        if (!coverFile.exists()) {
+                            java.io.FileOutputStream fos = new java.io.FileOutputStream(coverFile);
+                            coverBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                            fos.close();
+                        }
+                    }
+                } catch (Exception e) {
+                }
+                failedRetries.remove(coverKey);
+                coverCache.put(coverKey, coverBitmap);
+                uiHandler.post(() -> {
+                    // 格子仍展示同一条目才直接换图，否则留给重绑时命中内存缓存
+                    if (holder.getAdapterPosition() == pos) {
+                        holder.ivCover.setBackground(null);
+                        holder.ivCover.setColorFilter(0);
+                        holder.ivCover.setImageBitmap(coverBitmap);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                Integer roundBox = failedRetries.get(coverKey);
+                int round = roundBox != null ? roundBox : 0;
+                if (round < MAX_ONLINE_RETRY) {
+                    failedRetries.put(coverKey, round + 1);
+                    retryHandler.postDelayed(() -> {
+                        if (coverCache.get(coverKey) != null) {
+                            failedRetries.remove(coverKey);
+                            return;
+                        }
+                        loadOnlineCoverOnly(songTitle, item, holder, pos);
+                    }, ONLINE_RETRY_DELAY_MS);
+                }
+            }
         });
     }
 

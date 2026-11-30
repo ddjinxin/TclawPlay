@@ -173,6 +173,20 @@ public class CarouselPageV2 extends StandardPageBase {
         carouselL.requestLayoutCards();
     }
 
+    /**
+     * 播放器封面到达（PlayerFragment 封面就绪时回调）：当前曲卡片先直接显示，
+     * 不用等磁盘缓存解码；adapter 同时在后台缩一份进内存缓存供后续切歌命中。
+     */
+    public void offerPlayerCover(Song song, android.graphics.Bitmap bitmap) {
+        if (song == null || bitmap == null) return;
+        if (carouselAdapter != null && carousel != null) {
+            carouselAdapter.offerCover(song, carousel.getCards(), bitmap);
+        }
+        if (carouselAdapterL != null && carouselL != null) {
+            carouselAdapterL.offerCover(song, carouselL.getCards(), bitmap);
+        }
+    }
+
     private void startSwayIfNeeded() {
         CoverCarouselView active = h.isLandscapeMode ? carouselL : carousel;
         if (active != null && !swaying) {
@@ -209,6 +223,7 @@ public class CarouselPageV2 extends StandardPageBase {
             if (controlsHidden) topBarH = h.systemTopInset;
             int coverSize = (int) (height * 0.28f);
             carouselL.setCoverSize(coverSize);
+            if (carouselAdapterL != null) carouselAdapterL.setRequestSize(coverSize); // 封面按卡片实际像素请求，避免小图放大发虚
             carouselL.setOverlapRatio(0.30f);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) carouselL.getLayoutParams();
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
@@ -269,6 +284,7 @@ public class CarouselPageV2 extends StandardPageBase {
             int carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10); // 顶栏下沿+10dp 呼吸间距（已恢复）
             int carouselHeight = coverSize + (int) (h.density * 16);
             carousel.setCoverSize(coverSize);
+            if (carouselAdapter != null) carouselAdapter.setRequestSize(coverSize); // 同上：竖屏卡片像素
             carousel.setOverlapRatio(0.70f);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) carousel.getLayoutParams();
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;

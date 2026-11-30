@@ -510,14 +510,14 @@ public class CoverFlowView extends View {
     private void drawCardInner(Canvas canvas, Bitmap bmp, float px, float py, float size,
                                boolean isCenter, float density) {
         if (defaultCover == null) {
-            // 注意：API26+ 的 ic_launcher 是自适应图标XML，BitmapFactory解不了——必须Drawable绘制转位图
+            // 无封面兜底：首页目录页同款耳机封面（矢量 Drawable 绘制转位图）
             try {
                 android.graphics.drawable.Drawable d = getResources()
-                        .getDrawable(R.mipmap.ic_launcher, null);
+                        .getDrawable(R.drawable.ic_music_icon, null);
                 if (d != null) {
                     int dw = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth() : 256;
                     int dh = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight() : 256;
-                    defaultCover = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888);
+                    defaultCover = Bitmap.createBitmap(Math.max(dw, 256), Math.max(dh, 256), Bitmap.Config.ARGB_8888);
                     Canvas c = new Canvas(defaultCover);
                     d.setBounds(0, 0, dw, dh);
                     d.draw(c);
