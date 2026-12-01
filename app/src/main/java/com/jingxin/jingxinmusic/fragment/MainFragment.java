@@ -572,20 +572,12 @@ public class MainFragment extends BaseFloatFragment {
                     int oldWidth = oldRight - oldLeft;
                     int oldHeight = oldBottom - oldTop;
                     if (newWidth > 0 && (oldWidth <= 0 || newWidth != oldWidth || newHeight != oldHeight)) {
-                        if (rvBrowse != null) {
-                            rvBrowse.post(() -> {
-                                if (isActivityGone()) return;
-                                applyLandscapeProportionalLayout();
-                                int newSpan = calcSpanCount();
-                                GridLayoutManager lm = (GridLayoutManager) rvBrowse.getLayoutManager();
-                                if (lm == null || lm.getSpanCount() != newSpan) {
-                                    rvBrowse.setLayoutManager(new GridLayoutManager(ctx, newSpan));
-                                    if (browseAdapter != null) {
-                                        browseAdapter.notifyDataSetChanged();
-                                    }
-                                }
-                            });
-                        }
+                        view.post(() -> {
+                            if (isActivityGone()) return;
+                            applyLandscapeProportionalLayout();
+                            // 列数只随页面宽高变化：当前网格（歌单rvList/其余rvBrowse）统一重算
+                            applyGridSpanToActiveList();
+                        });
                     }
                 });
 
@@ -871,7 +863,7 @@ public class MainFragment extends BaseFloatFragment {
             mRootView.post(() -> {
                 if (isActivityGone()) return;
                 applyLandscapeProportionalLayout();
-                if (rvBrowse != null) rvBrowse.requestLayout();
+                applyGridSpanToActiveList();
                 if (browseAdapter != null) {
                     browseAdapter.resetItemFontSize();
                     browseAdapter.notifyDataSetChanged();
@@ -3998,6 +3990,24 @@ public class MainFragment extends BaseFloatFragment {
         int availableH = (int) (screenHeight * 0.59f);
         int minSpanFor2Rows = (int) Math.ceil(2.0 * screenWidth / Math.max(1, availableH - 60));
         return Math.max(baseSpan, minSpanFor2Rows);
+    }
+
+    /**
+     * 网格列数按当前页面宽高统一重算并应用到正在使用的网格：
+     * 本地/云/B站/电台用 rvBrowse，歌单用 rvList——窗口尺寸变化
+     * （乐酷分屏/全屏/悬浮/返回播放页）后两者都必须重算，
+     * 防止歌单沿用窄窗时算出的列数、回全屏后出大卡片
+     */
+    private void applyGridSpanToActiveList() {
+        RecyclerView rv = (currentTab == 3) ? rvList : rvBrowse;
+        if (rv == null) return;
+        int span = calcSpanCount();
+        GridLayoutManager lm = rv.getLayoutManager() instanceof GridLayoutManager
+                ? (GridLayoutManager) rv.getLayoutManager() : null;
+        if (lm == null || lm.getSpanCount() != span) {
+            rv.setLayoutManager(new GridLayoutManager(requireContext(), span));
+            if (browseAdapter != null) browseAdapter.notifyDataSetChanged();
+        }
     }
 
     // ==================== 横屏比例布局 ====================

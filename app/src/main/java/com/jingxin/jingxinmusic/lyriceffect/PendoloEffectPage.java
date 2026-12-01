@@ -81,9 +81,8 @@ public class PendoloEffectPage extends LyricEffectPage {
         addView(coverFlow, cfp);
         coverFlow.setOnCoverTapListener(offset -> {
             if (controller == null) return;
-            if (offset < 0) controller.playPrevious();
-            else if (offset > 0) controller.playNext();
-            else controller.togglePlayPause();
+            if (offset == 0) controller.togglePlayPause();
+            else controller.playSongAt(offset); // 侧卡按偏移量循环切歌（首尾相接，与轮播一致）
         });
 
         setClickable(true);

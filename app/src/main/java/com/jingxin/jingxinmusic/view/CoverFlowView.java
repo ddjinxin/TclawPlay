@@ -161,17 +161,13 @@ public class CoverFlowView extends View {
                 rolling = true;
                 System.arraycopy(coverBitmaps, 0, rollOldBitmaps, 0, CARD_COUNT);
                 // 溢出补位：左移时队尾(idx4)需要旧队列外一格的封面（旧 center+3），
-                // 若在列表内则追载补进 rollOldBitmaps[4]，动画中右端滑入有图可显
-                int oldIdx = lastCenter + 3;
-                if (delta == 1 && oldIdx < list.size()) {
+                // 右移时队首(idx0)需要旧 center-3；列表首尾相接，越界按取模回到另一头
+                if (delta == 1) {
                     rollOldBitmaps[4] = null;
-                    loadToRollSlot(list, oldIdx, 4);
+                    loadToRollSlot(list, wrapIndex(lastCenter + 3, list.size()), 4);
                 } else if (delta == -1) {
-                    int oldIdx2 = lastCenter - 3;
-                    if (oldIdx2 >= 0) {
-                        rollOldBitmaps[0] = null;
-                        loadToRollSlot(list, oldIdx2, 0);
-                    }
+                    rollOldBitmaps[0] = null;
+                    loadToRollSlot(list, wrapIndex(lastCenter - 3, list.size()), 0);
                 }
             } else {
                 rollAnimStart = -1L;
@@ -189,11 +185,19 @@ public class CoverFlowView extends View {
         invalidate();
     }
 
+    /** 列表索引循环取模（首尾相接）；size<=0 返回 -1 */
+    private static int wrapIndex(int index, int size) {
+        if (size <= 0) return -1;
+        return ((index % size) + size) % size;
+    }
+
     /** 新队列位图静默加载：不动当前画面（轮转中 or 直接落位都用它）；缓存命中同步落槽 */
     private void loadNewBitmapsSilently(List<com.jingxin.jingxinmusic.model.Song> list, int center) {
+        int size = list.size();
         for (int i = 0; i < CARD_COUNT; i++) {
-            int songIdx = center + (i - 2);
-            if (songIdx >= 0 && songIdx < list.size()) {
+            // 首尾循环：最后一首的右侧接第一首，第一首的左侧接最后一首（不再留空槽默认封面）
+            int songIdx = wrapIndex(center + (i - 2), size);
+            if (songIdx >= 0) {
                 final int slot = i;
                 final com.jingxin.jingxinmusic.model.Song song = list.get(songIdx);
                 post(() -> {

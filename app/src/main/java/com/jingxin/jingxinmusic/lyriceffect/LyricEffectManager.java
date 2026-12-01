@@ -45,6 +45,8 @@ public class LyricEffectManager {
         void playPrevious();
         void togglePlayPause();
         void playNext();
+        /** 按偏移量切歌（±1/±2，封面流侧卡）；列表首尾循环，与轮播点卡一致 */
+        void playSongAt(int delta);
     }
 
     private static final long FADE_MS = 240L;

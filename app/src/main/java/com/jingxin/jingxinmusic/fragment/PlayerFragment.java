@@ -626,6 +626,7 @@ public class PlayerFragment extends BaseFloatFragment {
                     @Override public void playPrevious() { PlayerFragment.this.playPrevious(); }
                     @Override public void togglePlayPause() { PlayerFragment.this.togglePlayPause(); }
                     @Override public void playNext() { PlayerFragment.this.playNext(); }
+                    @Override public void playSongAt(int delta) { PlayerFragment.this.playSongAt(delta); }
                 });
         // 效果页退出回调：拼贴页恢复卡内频谱（detach 时刻）
         lyricEffectManager.setOnDetachListener(() -> {

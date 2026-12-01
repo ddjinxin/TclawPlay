@@ -66,9 +66,8 @@ public class StarfieldEffectPage extends LyricEffectPage {
         // 封面卡点击：左二=上一曲，中心=播放/暂停，右二=下一曲（未命中处不消费→整页退出保留）
         coverFlow.setOnCoverTapListener(offset -> {
             if (controller == null) return;
-            if (offset < 0) controller.playPrevious();
-            else if (offset > 0) controller.playNext();
-            else controller.togglePlayPause();
+            if (offset == 0) controller.togglePlayPause();
+            else controller.playSongAt(offset); // 侧卡按偏移量循环切歌（首尾相接，与轮播一致）
         });
 
         // 单击退出（根消费）
