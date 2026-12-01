@@ -11,7 +11,6 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.URLEncoder;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -483,53 +482,6 @@ public class Cloud189Api {
             st.state = QrStatus.ERROR;
             st.message = e.getMessage();
             return st;
-        }
-    }
-
-    /**
-     * 备用会话交换：扫码确认后非法头响应拿不到 redirectUrl，
-     * 天翼 PC 端此场景支持带 SSO Cookie 直接调 getSessionForPC（redirectURL 传空）。
-     */
-    private boolean exchangeSessionByCookie() throws IOException {
-        FormBody body = new FormBody.Builder()
-                .add("clientType", "TELEPC").add("version", "6.2")
-                .add("channelId", "web_cloud.189.cn")
-                .add("rand", rand())
-                .add("redirectURL", "")
-                .build();
-        Map<String, String> h = new HashMap<>();
-        h.put("Accept", "application/json;charset=UTF-8");
-        h.put("Referer", WEB);
-        String ck = cookieHeader();
-        if (ck != null) h.put("Cookie", ck);
-        try (Response r = http("POST", API + "/getSessionForPC.action", h, body, true)) {
-            absorbCookies(r);
-            String t = r.body() != null ? r.body().string() : "";
-            JSONObject d = parse(t);
-            if (d == null) {
-                Log.e(TAG, "备用交换非JSON HTTP=" + r.code() + " body=" 
-                        + t.substring(0, Math.min(200, t.length())));
-                return false;
-            }
-            String key = d.optString("sessionKey");
-            String secret = d.optString("sessionSecret");
-            if (TextUtils.isEmpty(key) || TextUtils.isEmpty(secret)) {
-                Log.e(TAG, "备用交换缺会话字段: " + t.substring(0, Math.min(200, t.length())));
-                return false;
-            }
-            long expiresIn = d.optLong("expiresIn", 0);
-            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            prefs.edit()
-                    .putString(KEY_KEY, key)
-                    .putString(KEY_SECRET, secret)
-                    .putString(KEY_REFRESH, d.optString("refreshToken"))
-                    .putString(KEY_USER, !TextUtils.isEmpty(d.optString("userId"))
-                            ? d.optString("userId") : d.optString("loginName"))
-                    .putLong(KEY_EXPIRE, expiresIn > 0
-                            ? System.currentTimeMillis() + expiresIn * 1000L : 0)
-                    .apply();
-            loginCookies.clear();
-            return true;
         }
     }
 

@@ -1290,9 +1290,9 @@ public class MainFragment extends BaseFloatFragment {
         String displayPath = extractCloudDisplayPath(url);
         String prefix = activeNetSource != null ? activeNetSource.name : "";
         tvBrowsePath.setText("/ " + prefix + (displayPath.isEmpty() ? "" : " / " + displayPath));
+        final boolean is189 = activeNetSource != null && activeNetSource.isCloud189();
         // 天翼：URL 只有 folderId，名字在列表返回后才知 —— 先按栈缓存拼，列表回来后再修正
-        final boolean is189Nav = activeNetSource != null && activeNetSource.isCloud189();
-        if (is189Nav) {
+        if (is189) {
             String pending = buildCloud189PathLabel(url);
             if (pending != null) tvBrowsePath.setText(pending);
         }
@@ -1301,7 +1301,6 @@ public class MainFragment extends BaseFloatFragment {
         rvBrowse.setVisibility(View.GONE);
         browseLoading.setVisibility(View.VISIBLE);
 
-        final boolean is189 = activeNetSource != null && activeNetSource.isCloud189();
         executor.execute(() -> {
             List<BrowseItem> browseItems = new ArrayList<>();
             String error = null;
@@ -1322,24 +1321,13 @@ public class MainFragment extends BaseFloatFragment {
                         }
                     }
                     for (Cloud189Api.DavItem di : items) {
-                        BrowseItem bi;
-                        if (di.isDirectory) {
-                            bi = BrowseItem.directory(di.name, di.path, di.url, Song.SOURCE_WEBDAV);
-                        } else {
-                            bi = BrowseItem.webdavSong(di.name, di.path, di.url, di.size, di.modified, di.contentType);
-                        }
-                        browseItems.add(bi);
+                        browseItems.add(netBrowseItem(di.name, di.path, di.url,
+                                di.isDirectory, di.size, di.modified, di.contentType));
                     }
                 } else {
-                    List<WebDavScanner.DavItem> davItems = webDavScanner.listDirectory(url);
-                    for (WebDavScanner.DavItem di : davItems) {
-                        BrowseItem bi;
-                        if (di.isDirectory) {
-                            bi = BrowseItem.directory(di.name, di.path, di.url, Song.SOURCE_WEBDAV);
-                        } else {
-                            bi = BrowseItem.webdavSong(di.name, di.path, di.url, di.size, di.modified, di.contentType);
-                        }
-                        browseItems.add(bi);
+                    for (WebDavScanner.DavItem di : webDavScanner.listDirectory(url)) {
+                        browseItems.add(netBrowseItem(di.name, di.path, di.url,
+                                di.isDirectory, di.size, di.modified, di.contentType));
                     }
                 }
             } catch (Exception e) {
@@ -1376,6 +1364,14 @@ public class MainFragment extends BaseFloatFragment {
                 }
             });
         });
+    }
+
+    /** 网络源项目 → 浏览卡（WebDAV / 天翼 同一套卡片构造） */
+    private static BrowseItem netBrowseItem(String name, String path, String url,
+                                            boolean isDir, long size, long modified, String contentType) {
+        return isDir
+                ? BrowseItem.directory(name, path, url, Song.SOURCE_WEBDAV)
+                : BrowseItem.webdavSong(name, path, url, size, modified, contentType);
     }
 
     private void navigateCloudBack() {

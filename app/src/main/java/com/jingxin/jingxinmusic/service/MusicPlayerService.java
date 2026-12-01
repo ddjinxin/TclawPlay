@@ -31,13 +31,11 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
-import com.jingxin.jingxinmusic.model.NetSource;
 import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.util.AudioEffectManager;
 import com.jingxin.jingxinmusic.util.BiliApi;
@@ -54,7 +52,6 @@ import com.jingxin.jingxinmusic.util.LoudnessScanner;
 import com.jingxin.jingxinmusic.util.LyricPublicUtil;
 import com.jingxin.jingxinmusic.util.SoftwareEqProcessor;
 import com.jingxin.jingxinmusic.util.WebDavCacheManager;
-import com.jingxin.jingxinmusic.util.NetSourceStore;
 
 import java.util.HashMap;
 

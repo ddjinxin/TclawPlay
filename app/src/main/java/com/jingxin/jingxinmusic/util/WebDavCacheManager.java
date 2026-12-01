@@ -16,8 +16,6 @@ import com.jingxin.jingxinmusic.model.NetSource;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
 
 import okhttp3.OkHttpClient;
 
