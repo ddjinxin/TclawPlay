@@ -42,8 +42,10 @@ public class CoverFetcher {
      */
     public static void fetchCover(String songTitle, String artistName, CoverCallback callback) {
         executor.execute(() -> {
+            // 转存资源名清洗：论坛水印/编号前缀/格式注记等杂质会毒化搜索词
+            String cleanTitle = cleanTitleForSearch(songTitle);
             // 1. 酷狗搜索（重试3次，只用歌名搜索以扩大匹配范围）
-            Bitmap bitmap = fetchFromKugou(songTitle, songTitle, 3);
+            Bitmap bitmap = fetchFromKugou(cleanTitle, cleanTitle, 3);
             if (bitmap != null) {
                 callback.onCoverFetched(bitmap);
                 return;
@@ -60,6 +62,46 @@ public class CoverFetcher {
         });
     }
     
+    /**
+     * 网络转存音乐文件名的搜索清洗：
+     * - 【xxx】全角/半角[xxx]注记（论坛水印、品质、年份）
+     * - (xxx)格式/码率注记（如 (Flac)(320kbps)）
+     * - 前导编号 "01." "01 -" "Track 01"
+     * - 尾随 ".flac"/".mp3" 等中缀
+     * 清洗后为空则回退原标题（搜不到总比搜错好）
+     */
+    public static String cleanTitleForSearch(String title) {
+        if (title == null) return null;
+        try {
+            String t = title.trim();
+            // 扩展名出现在名字任意位置（"xx.(Flac).flac"）
+            t = EXT_PATTERN.matcher(t).replaceAll(" ");
+            // 全/半角方括号注记（论坛水印等）
+            t = BRACKET_PATTERN.matcher(t).replaceAll(" ");
+            // 圆括号内的品质/格式注记
+            t = QUALITY_PATTERN.matcher(t).replaceAll(" ");
+            // 前导编号 "01." "01 -" "Track 03-"
+            t = LEADING_NUM_PATTERN.matcher(t).replaceFirst("");
+            // 多余空白
+            t = WHITESPACE_PATTERN.matcher(t).replaceAll(" ").trim();
+            return t.isEmpty() ? title : t;
+        } catch (Exception e) {
+            // 正则任何意外都不能影响播放链路（曾因 (?U) 标志在 Android ICU 上抛错崩溃）
+            return title;
+        }
+    }
+
+    private static final java.util.regex.Pattern EXT_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)\\.(mp3|flac|wav|ape|m4a|aac|ogg|opus|wma|alac|dts)\\b");
+    private static final java.util.regex.Pattern BRACKET_PATTERN = java.util.regex.Pattern.compile(
+            "【[^】]*】|\\[[^\\]]*\\]");
+    private static final java.util.regex.Pattern QUALITY_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)\\((?:flac|ape|wav|mp3|320kbps|192kbps|sq|hq|24bit|16bit|44\\.1khz|48khz|96khz)\\)");
+    private static final java.util.regex.Pattern LEADING_NUM_PATTERN = java.util.regex.Pattern.compile(
+            "^\\s*(?:track\\s*)?\\d{1,3}\\s*[-—.·]\\s*");
+    private static final java.util.regex.Pattern WHITESPACE_PATTERN = java.util.regex.Pattern.compile(
+            "\\s+");
+
     /**
      * 从酷狗获取封面（支持重试）
      */

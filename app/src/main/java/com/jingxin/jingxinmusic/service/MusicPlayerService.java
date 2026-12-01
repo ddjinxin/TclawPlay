@@ -37,10 +37,12 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
+import com.jingxin.jingxinmusic.model.NetSource;
 import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.util.AudioEffectManager;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
+import com.jingxin.jingxinmusic.util.Cloud189Api;
 import com.jingxin.jingxinmusic.util.CompatUtil;
 import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.FileUtil;
@@ -52,7 +54,7 @@ import com.jingxin.jingxinmusic.util.LoudnessScanner;
 import com.jingxin.jingxinmusic.util.LyricPublicUtil;
 import com.jingxin.jingxinmusic.util.SoftwareEqProcessor;
 import com.jingxin.jingxinmusic.util.WebDavCacheManager;
-import com.jingxin.jingxinmusic.util.WebDavConfig;
+import com.jingxin.jingxinmusic.util.NetSourceStore;
 
 import java.util.HashMap;
 
@@ -101,7 +103,6 @@ public class MusicPlayerService extends Service {
     // 播放顺序模式
     public static final String ACTION_PLAY_ORDER_CHANGED = "com.jingxin.jingxinmusic.PLAY_ORDER_CHANGED";
     public static final String ACTION_UPDATE_METADATA = "com.jingxin.jingxinmusic.UPDATE_METADATA";
-    public static final String ACTION_WEBDAV_CONFIG_CHANGED = "com.jingxin.jingxinmusic.WEBDAV_CONFIG_CHANGED";
     public static final String EXTRA_PLAY_ORDER = "play_order";
     public static final int PLAY_ORDER_SEQUENTIAL = 0;  // 顺序播放
     public static final int PLAY_ORDER_SHUFFLE = 1;      // 随机播放
@@ -558,8 +559,6 @@ public class MusicPlayerService extends Service {
                 if (acceptMediaCommand()) playNext();
             } else if (ACTION_UPDATE_METADATA.equals(action)) {
                 updateMediaSessionMetadata();
-            } else if (ACTION_WEBDAV_CONFIG_CHANGED.equals(action)) {
-                rebuildDataSourceFactory();
             } else if (ACTION_VOLUME_NORMALIZE_CHANGED.equals(action)) {
                 // 设置页开关音量均衡：同步开关并立即对当前歌曲生效/失效
                 volumeNormalizeEnabled = getSharedPreferences(
@@ -842,7 +841,6 @@ public class MusicPlayerService extends Service {
     // ========== 播放控制 ==========
 
     // 标记当前DataSource是否带WebDAV认证
-    private boolean dataSourceHasAuth = false;
 
     private void playSong(Song song, int position) {
         if (song == null || song.filePath == null) {
@@ -895,6 +893,12 @@ public class MusicPlayerService extends Service {
             return;
         }
 
+        // 天翼云盘歌曲：filePath 为 cloud189://<fileId>，异步解析短时效直链后播放
+        if (song.filePath != null && song.filePath.startsWith("cloud189://")) {
+            playCloud189Song(song, position);
+            return;
+        }
+
         // filePath 优先：车机 content:// 通道存在 3 秒必断缺陷（15/15 实证），
         // 兜底 MediaPlayer 走 filePath 17/17 成活、扫描/封面链路本就路径直读，权限矩阵已覆盖；
         // filePath 为空（SAF 等来源）回落 contentUri
@@ -902,13 +906,6 @@ public class MusicPlayerService extends Service {
 
         // URL校验：WebDAV URL必须以http开头
         if (playUri != null && playUri.startsWith("http")) {
-            // WebDAV歌曲：如果DataSource还没带认证头，立即重建
-            if (!dataSourceHasAuth) {
-                WebDavConfig cfg = new WebDavConfig(this);
-                if (cfg.isConfigured()) {
-                    rebuildDataSourceFactory();
-                }
-            }
             try {
                 // 确保URL可以被正确解析
                 android.net.Uri parsed = Uri.parse(playUri);
@@ -939,7 +936,8 @@ public class MusicPlayerService extends Service {
         final String path = song.filePath;
         if (path == null || path.isEmpty()) return;
         if (path.startsWith("http") || path.startsWith("content://")
-                || path.startsWith("bili://") || path.startsWith("radio://")) return;
+                || path.startsWith("bili://") || path.startsWith("radio://")
+                || path.startsWith("cloud189://")) return;
         if (!MusicScanner.isInvalidArtist(song.artist)) return;
         if (!artistResolveTriedPaths.add(path)) return;
         if (artistResolveExecutor == null) {
@@ -1006,7 +1004,7 @@ public class MusicPlayerService extends Service {
         }
         // 仅本地文件（content URI 无法直接读标签/扫描）
         if (path == null || path.startsWith("http") || path.startsWith("content://")
-                || path.startsWith("bili://")) {
+                || path.startsWith("bili://") || path.startsWith("cloud189://")) {
             if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(0f);
             applyPlayerVolume(1f);
             return;
@@ -1217,6 +1215,105 @@ public class MusicPlayerService extends Service {
     /**
      * B站歌曲播放：异步获取音频流URL，然后用exoPlayer + requestHeaders播放
      */
+    /**
+     * 天翼云盘歌曲：异步取播放直链（约5分钟时效，Cloud189Api 内部轻缓存），
+     * 拿到后用带 UA/Referer 的专用 MediaSource 播放（与 B 站同型）。
+     * 会话过期自动用 refreshToken 续期一次。
+     */
+    /** 最近一次天翼直链解析失败原因（AUTH* 会话过期标记） */
+    private volatile String lastC189Error;
+
+    private void playCloud189Song(Song song, int position) {
+        String fileId = song.filePath.substring("cloud189://".length()).split("/")[0];
+        biliFetching = true; // 复用取流防重入标记
+        lastC189Error = null;
+        new Thread(() -> {
+            Cloud189Api api = new Cloud189Api(this);
+            String url;
+            try {
+                url = api.resolveUrlWithRefresh(fileId);
+            } catch (Exception e) {
+                url = null;
+                lastC189Error = e.getMessage();
+                Log.e(TAG, "天翼直链解析失败: " + e.getMessage());
+            }
+            final String playUrl = url;
+            final String errMsg = lastC189Error;
+            handler.post(() -> {
+                biliFetching = false;
+                if (playUrl == null || playUrl.isEmpty()) {
+                    // 会话失效且刷新失败：停止连跳，明确提示重扫码（继续跳只会连续失败）
+                    if (errMsg != null && errMsg.contains("AUTH")) {
+                        Intent errIntent = new Intent(ACTION_PLAY_STATE_CHANGED);
+                        errIntent.setPackage(getPackageName());
+                        errIntent.putExtra("play_error", true);
+                        errIntent.putExtra("error_message", "天翼登录已过期，请重新扫码（云盘-天翼云盘）");
+                        sendBroadcast(errIntent);
+                        return;
+                    }
+                    consecutiveErrors++;
+                    if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
+                        playNext();
+                    } else {
+                        handlePlaybackError(song);
+                    }
+                    return;
+                }
+                startCloud189Playback(song, playUrl, position);
+            });
+        }, "Cloud189UrlFetcher").start();
+    }
+
+    /** 天翼直链播放：OkHttp 带天翼 UA+Referer 构造 MediaSource（绕过全局 CacheDataSource 的 URL 注入） */
+    private void startCloud189Playback(Song song, String url, int position) {
+        try {
+            releaseFallbackPlayer();
+            isFallbackMode = false;
+            if (audioEffectManager != null) audioEffectManager.setFallbackMode(false);
+            exoPlayer.stop();
+
+            OkHttpClient c189Client = new OkHttpClient.Builder().build();
+            OkHttpDataSource.Factory c189Factory = new OkHttpDataSource.Factory(c189Client)
+                    .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                            + "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                    .setDefaultRequestProperties(Cloud189Api.playHeaders());
+
+            DataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, c189Factory);
+            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory);
+
+            MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
+            exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem));
+            exoPlayer.prepare();
+
+            if (pendingSeekPosition > 0) {
+                long seekPos = pendingSeekPosition;
+                pendingSeekPosition = 0;
+                exoPlayer.seekTo(seekPos);
+            }
+            exoPlayer.play();
+
+            try {
+                if (audioEffectManager != null) {
+                    audioEffectManager.setFallbackMode(false);
+                    audioEffectManager.attachLoudnessOnlyAsync(exoPlayer.getAudioSessionId());
+                }
+            } catch (Throwable ignored) {}
+
+            consecutiveErrors = 0;
+            transientRetryUsed = false;
+            fallbackInplayRetryUsed = false;
+
+            logPlayHistory(song);
+            updateNotification();
+            sendSongChangedBroadcast(song, position);
+            savePlaybackContext();
+            Log.i(TAG, "天翼播放启动: " + song.title);
+        } catch (Exception e) {
+            Log.e(TAG, "天翼播放启动失败: " + e.getMessage());
+            handlePlaybackError(song);
+        }
+    }
+
     private void playBiliSong(Song song, int position) {
         // 兼容旧数据：如果bvid为空，从filePath中提取（filePath格式: "bili://BVxxxx"）
         if ((song.bvid == null || song.bvid.isEmpty()) && song.filePath != null && song.filePath.startsWith("bili://")) {
@@ -1801,81 +1898,12 @@ public class MusicPlayerService extends Service {
      * 构建 DataSource.Factory：WebDAV URL 自动注入认证头 + 播放缓存
      */
     private DataSource.Factory buildDataSourceFactory() {
-        WebDavConfig webDavConfig = new WebDavConfig(this);
-        DataSource.Factory httpDataSourceFactory;
-        if (webDavConfig.isConfigured()) {
-            dataSourceHasAuth = true;
-            WebDavCacheManager cacheManager = WebDavCacheManager.getInstance(this);
-            httpDataSourceFactory = cacheManager.createCachedHttpDataSourceFactory(
-                    new OkHttpClient.Builder().build(), webDavConfig);
-        } else {
-            dataSourceHasAuth = false;
-            httpDataSourceFactory = new DefaultHttpDataSource.Factory()
-                    .setUserAgent("JingXinMusic");
-        }
+        // M2：鉴权按 URL 归属源注入（ResolvingDataSource），不再全局开关、不再需要重建播放器。
+        // 未命中任何源的请求（B站流/电台/在线封面）原样放行——各源自行带头的 MediaSource 构造不变。
+        WebDavCacheManager cacheManager = WebDavCacheManager.getInstance(this);
+        DataSource.Factory httpDataSourceFactory = cacheManager.createCachedHttpDataSourceFactory(
+                new OkHttpClient.Builder().build(), this);
         return new DefaultDataSource.Factory(this, httpDataSourceFactory);
-    }
-
-    /**
-     * WebDAV配置变更后重建ExoPlayer，使认证头生效
-     */
-    private void rebuildDataSourceFactory() {
-        if (exoPlayer == null) return;
-        // 保存当前状态
-        boolean wasPlaying = exoPlayer.isPlaying();
-        Song currentSong = getCurrentSong();
-        int currentPosition = (int) exoPlayer.getCurrentPosition();
-        List<Song> currentPlaylist = new ArrayList<>(playlist);
-        int currentIdx = currentIndex;
-
-        // 释放旧播放器（release 也可能阻塞 Binder，移到子线程）
-        stopPlaybackStateUpdater();
-        final ExoPlayer oldPlayer = exoPlayer;
-        exoPlayer = null;
-        exoPlayerReady = false;
-        new Thread(() -> {
-            try { oldPlayer.release(); } catch (Exception ignored) {}
-        }, "ExoRelease").start();
-
-        // 重建播放器（构造可能阻塞 Binder，移到子线程）；软件 EQ 处理器继续复用
-        final DefaultRenderersFactory renderersFactory = new EqRenderersFactory(this, softwareEqProcessor);
-        new Thread(() -> {
-            try {
-                final ExoPlayer player = new ExoPlayer.Builder(this,
-                        renderersFactory.setExtensionRendererMode(
-                                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER))
-                        .setMediaSourceFactory(new DefaultMediaSourceFactory(buildDataSourceFactory()))
-                        .setAudioAttributes(new AudioAttributes.Builder()
-                                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                                .setUsage(C.USAGE_MEDIA)
-                                .build(), true)
-                        .setHandleAudioBecomingNoisy(true)
-                        .build();
-                handler.post(() -> {
-                    if (exoPlayer != null) return;
-                    exoPlayer = player;
-                    exoPlayerReady = true;
-                    // 重新挂载监听器
-                    exoPlayer.addListener(playerListener);
-                    // 恢复播放列表和当前歌曲
-                    playlist = currentPlaylist;
-                    currentIndex = currentIdx;
-                    if (currentSong != null) {
-                        playSong(currentSong, currentIdx);
-                        // 恢复到之前的播放位置
-                        if (currentPosition > 0) {
-                            exoPlayer.seekTo(currentPosition);
-                        }
-                        if (!wasPlaying) {
-                            exoPlayer.pause();
-                        }
-                    }
-                });
-            } catch (Throwable t) {
-                Log.e(TAG, "ExoPlayer 重建失败: " + t.getMessage());
-                handler.post(() -> exoPlayerReady = false);
-            }
-        }, "ExoRebuild").start();
     }
 
     // ========== 通知 ==========

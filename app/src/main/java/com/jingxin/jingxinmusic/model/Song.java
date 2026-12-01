@@ -41,6 +41,7 @@ public class Song {
     // 音源类型
     public static final int SOURCE_LOCAL = 0;
     public static final int SOURCE_WEBDAV = 1;
+    public static final int SOURCE_CLOUD189 = 5; // 天翼云盘（filePath: cloud189://fileId）
     public static final int SOURCE_BILI = 2;
     public static final int SOURCE_RADIO = 3;
     public int sourceType = SOURCE_LOCAL;
@@ -80,6 +81,8 @@ public class Song {
                 return "b:" + (bvid != null ? bvid : "") + "#" + cid;
             case SOURCE_RADIO:
                 return "r:" + (filePath != null ? filePath : "");
+            case SOURCE_CLOUD189:
+                return "c:" + (filePath != null ? filePath : "");
             default:
                 return "x:" + (title != null ? title : "") + "|" + (artist != null ? artist : "");
         }
@@ -292,6 +295,8 @@ public class Song {
                 song.sourceType = SOURCE_BILI;
             } else if (fp.startsWith("radio://")) {
                 song.sourceType = SOURCE_RADIO;
+            } else if (fp.startsWith("cloud189://")) {
+                song.sourceType = SOURCE_CLOUD189;
             }
         }
         return song;

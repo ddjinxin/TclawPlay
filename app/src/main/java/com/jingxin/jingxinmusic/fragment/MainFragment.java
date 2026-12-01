@@ -52,17 +52,19 @@ import com.jingxin.jingxinmusic.service.MusicPlayerService.MusicPlayerBinder;
 import com.jingxin.jingxinmusic.util.BitmapUtil;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
+import com.jingxin.jingxinmusic.util.Cloud189Api;
 import com.jingxin.jingxinmusic.util.CompatUtil;
 import com.jingxin.jingxinmusic.util.FavoriteManager;
 import com.jingxin.jingxinmusic.util.LocalDirectoryScanner;
 import com.jingxin.jingxinmusic.util.MusicScanner;
+import com.jingxin.jingxinmusic.util.NetSourceStore;
+import com.jingxin.jingxinmusic.model.NetSource;
 import com.jingxin.jingxinmusic.util.RadioBrowserApi;
 import com.jingxin.jingxinmusic.util.RadioFavoriteManager;
 import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.RadioStreamProber;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.util.UpdateHelper;
-import com.jingxin.jingxinmusic.util.WebDavConfig;
 import com.jingxin.jingxinmusic.util.WebDavScanner;
 
 import java.io.File;
@@ -150,9 +152,10 @@ public class MainFragment extends BaseFloatFragment {
     private String localCurrentDir = null;
 
     // Cloud browse state
-    private WebDavConfig webDavConfig;
     private WebDavScanner webDavScanner;
     private Stack<String> cloudNavStack = new Stack<>();
+    /** 天翼目录名缓存：cloud189://<folderId> → 目录名（路径栏显示用；WebDAV 走 URL 截相对路径不查此表） */
+    private final java.util.Map<String, String> cloud189DirNames = new java.util.HashMap<>();
     private Stack<String> biliNavStack = new Stack<>();
     private String biliCurrentUrl = null;
     private String cloudCurrentUrl = null;
@@ -514,8 +517,6 @@ public class MainFragment extends BaseFloatFragment {
         tabFavoriteTop = view.findViewById(R.id.tab_favorite_top);
         tabFavoriteTitle = view.findViewById(R.id.tab_favorite_title);
 
-        webDavConfig = new WebDavConfig(ctx);
-
         // 收藏列表 RecyclerView
         rvList.setLayoutManager(new LinearLayoutManager(ctx));
         songAdapter = new SongAdapter(ctx);
@@ -531,6 +532,15 @@ public class MainFragment extends BaseFloatFragment {
         rvBrowse.setAdapter(browseAdapter);
 
         browseAdapter.setOnItemClickListener((item, position) -> {
+            // 云盘根层：源卡片 → 进入源 / 新建源
+            if (currentTab == 1 && item.source == BrowseItem.SOURCE_NET_LIST) {
+                if (BrowseItem.NET_LIST_ADD_PATH.equals(item.path)) {
+                    showAddSourceDialog();
+                } else {
+                    enterNetSource(NetSourceStore.getInstance(requireContext()).get(item.sourceId));
+                }
+                return;
+            }
             if (item.isDirectory) {
                 if (currentTab == 0) {
                     navigateLocalTo(item.path);
@@ -629,9 +639,13 @@ public class MainFragment extends BaseFloatFragment {
             }
         });
 
-        // 云端设置按钮
+        // 云端设置按钮（多源管理页；legacy 源内仍是旧页可编辑/调缓存——M3 起统一走管理页）
         btnWebDavSettings.setOnClickListener(v -> {
-            ((HostActivity) requireActivity()).navigateTo(new WebDavSettingsFragment(), true);
+            if (currentTab == 1) {
+                ((HostActivity) requireActivity()).navigateTo(new NetSourceManageFragment(), true);
+            } else {
+                ((HostActivity) requireActivity()).navigateTo(new WebDavSettingsFragment(), true);
+            }
         });
 
         // B站设置按钮
@@ -644,7 +658,7 @@ public class MainFragment extends BaseFloatFragment {
             if (currentTab == 2) {
                 ((HostActivity) requireActivity()).navigateTo(new BiliSettingsFragment(), true);
             } else {
-                ((HostActivity) requireActivity()).navigateTo(new WebDavSettingsFragment(), true);
+                ((HostActivity) requireActivity()).navigateTo(new NetSourceManageFragment(), true);
             }
         });
 
@@ -834,7 +848,6 @@ public class MainFragment extends BaseFloatFragment {
 
         updateTabUI();
         refreshFavorites();
-        webDavConfig = new WebDavConfig(requireContext());
         // 仅在 tab 实际变化时才重新加载内容，避免从播放页返回时 WebDAV 区域闪烁
         if (tabChanged) {
             loadCurrentTabContent();
@@ -1120,27 +1133,147 @@ public class MainFragment extends BaseFloatFragment {
         navigateLocalTo(parentDir);
     }
 
-    // ==================== WebDAV 浏览 ====================
+    // ==================== 云盘（多源）浏览 ====================
+
+    /** 当前浏览的源（null = 根层源列表） */
+    private NetSource activeNetSource;
+    /** 云盘目录导航请求代号：递增丢弃旧回调，防快速连点/切源串列表 */
+    private int cloudNavToken = 0;
 
     private void loadWebDavItems() {
-        webDavConfig = new WebDavConfig(requireContext());
-
-        if (!webDavConfig.isConfigured()) {
+        NetSourceStore store = NetSourceStore.getInstance(requireContext());
+        List<NetSource> sources = store.listEnabled();
+        if (sources.isEmpty()) {
             rvBrowse.setVisibility(View.GONE);
             browseLoading.setVisibility(View.GONE);
             pathBar.setVisibility(View.GONE);
             btnGoWebDavSettings.setVisibility(View.VISIBLE);
-            tvSetupMsg.setText("配置WebDAV以浏览云端音乐");
+            tvSetupMsg.setText("添加 WebDAV / 云盘源以浏览云端音乐");
             webdavSetupArea.setVisibility(View.VISIBLE);
+            activeNetSource = null;
             return;
         }
 
         webdavSetupArea.setVisibility(View.GONE);
-        webDavScanner = new WebDavScanner(webDavConfig);
 
-        restoreWebDavNavState();
-        String url = cloudCurrentUrl != null ? cloudCurrentUrl : webDavConfig.getMusicUrl();
-        navigateCloudTo(url);
+        // 恢复上次浏览的源；无效则默认激活源；都没有则根层
+        String activeId = store.getActiveId();
+        if (activeNetSource != null) {
+            NetSource cur = store.get(activeNetSource.id);
+            if (cur != null && cur.enabled) {
+                activeNetSource = cur;
+            } else {
+                activeNetSource = null;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+            }
+        } else if (activeId != null) {
+            activeNetSource = store.get(activeId);
+        }
+
+        if (activeNetSource == null) {
+            // 根层：源列表
+            cloudCurrentUrl = null;
+            showNetSourceList();
+            return;
+        }
+
+        if (activeNetSource.isCloud189()) {
+            // 未登录 → 直接进扫码页，登录成功后返回自动出现目录
+            if (!Cloud189Api.hasSession(requireContext())) {
+                if (getActivity() instanceof HostActivity) {
+                    ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
+                }
+                activeNetSource = null;
+                showNetSourceList();
+                return;
+            }
+            NetSourceStore.getInstance(requireContext()).ensureCloud189Source(null);
+            restoreWebDavNavState();
+            String rootUrl189 = "cloud189://" + activeNetSource.c189Root();
+            String url = cloudCurrentUrl != null ? cloudCurrentUrl : rootUrl189;
+            // 换过根目录后，持久化里可能存了新根之外的旧 URL（或反之）——超出根下翻层的直接回根
+            if (cloudCurrentUrl != null && !isCloud189UnderRoot(cloudCurrentUrl, rootUrl189)) {
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                url = rootUrl189;
+            }
+            navigateCloudTo(url);
+            return;
+        }
+        if (activeNetSource.isWebDav()) {
+            if (!activeNetSource.isConfigured()) {
+                activeNetSource = null;
+                cloudCurrentUrl = null;
+                showNetSourceList();
+                return;
+            }
+            webDavScanner = new WebDavScanner(activeNetSource);
+            restoreWebDavNavState();
+            String url = cloudCurrentUrl != null ? cloudCurrentUrl : activeNetSource.rootUrl();
+            navigateCloudTo(url);
+        }
+    }
+
+    /** 根层：源卡片网格（复用目录卡样式，点卡片进源） */
+    private void showNetSourceList() {
+        cloudNavToken++;
+        pathBar.setVisibility(View.GONE);
+        btnWebDavSettings.setVisibility(View.VISIBLE);
+        btnBiliSettings.setVisibility(View.GONE);
+        webdavSetupArea.setVisibility(View.GONE);
+        browseLoading.setVisibility(View.GONE);
+        rvBrowse.setVisibility(View.VISIBLE);
+
+        List<BrowseItem> items = new ArrayList<>();
+        for (NetSource s : NetSourceStore.getInstance(requireContext()).listEnabled()) {
+            items.add(BrowseItem.netSourceCard(s.id, s.name, s.type));
+        }
+        items.add(BrowseItem.netSourceCard(null, "＋ 添加源", null));
+        browseAdapter.setItems(items);
+        lastLoadedBiliUrl = null;
+        updateCountText();
+    }
+
+    /** “＋添加源”：选择源类型（WebDAV 表单 / 天翼扫码），同款左侧统一风格弹窗 */
+    private void showAddSourceDialog() {
+        final Context ctx = requireContext();
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        float sf = playlistPopupScale(3);
+        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, "添加网络音源", sf);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        list.addView(buildPlaylistPanelItem(ctx, "WebDAV · 群晖/坚果云/AList", false, false, sf, v -> {
+            popup.dismiss();
+            addSourcePick(0);
+        }));
+        list.addView(buildPlaylistPanelItem(ctx, "天翼云盘 · 扫码登录", false, false, sf, v -> {
+            popup.dismiss();
+            addSourcePick(1);
+        }));
+        list.addView(buildPlaylistPanelItem(ctx, "取消", false, false, sf, v -> popup.dismiss()));
+        equalizePlaylistItemWidth(list);
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+    }
+
+    private void addSourcePick(int which) {
+        if (getActivity() instanceof HostActivity) {
+            if (which == 0) {
+                ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true);
+            } else {
+                ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
+            }
+        }
+    }
+
+    /** 点源卡片：切换浏览源 */
+    private void enterNetSource(NetSource s) {
+        if (s == null || !(s.isWebDav() || s.isCloud189())) return;
+        cloudNavStack.clear();
+        cloudCurrentUrl = null;
+        activeNetSource = s;
+        NetSourceStore.getInstance(requireContext()).setActiveId(s.id);
+        loadWebDavItems();
     }
 
     private void navigateCloudTo(String url) {
@@ -1149,45 +1282,109 @@ public class MainFragment extends BaseFloatFragment {
         }
         cloudCurrentUrl = url;
         saveWebDavNavState();
+        final int token = ++cloudNavToken;
 
         pathBar.setVisibility(View.VISIBLE);
         btnWebDavSettings.setVisibility(View.VISIBLE);
         btnBiliSettings.setVisibility(View.GONE);
         String displayPath = extractCloudDisplayPath(url);
-        tvBrowsePath.setText("/ " + displayPath);
+        String prefix = activeNetSource != null ? activeNetSource.name : "";
+        tvBrowsePath.setText("/ " + prefix + (displayPath.isEmpty() ? "" : " / " + displayPath));
+        // 天翼：URL 只有 folderId，名字在列表返回后才知 —— 先按栈缓存拼，列表回来后再修正
+        final boolean is189Nav = activeNetSource != null && activeNetSource.isCloud189();
+        if (is189Nav) {
+            String pending = buildCloud189PathLabel(url);
+            if (pending != null) tvBrowsePath.setText(pending);
+        }
 
         webdavSetupArea.setVisibility(View.GONE);
         rvBrowse.setVisibility(View.GONE);
         browseLoading.setVisibility(View.VISIBLE);
 
+        final boolean is189 = activeNetSource != null && activeNetSource.isCloud189();
         executor.execute(() -> {
-            List<WebDavScanner.DavItem> davItems = webDavScanner.listDirectory(url);
             List<BrowseItem> browseItems = new ArrayList<>();
-            for (WebDavScanner.DavItem di : davItems) {
-                BrowseItem bi;
-                if (di.isDirectory) {
-                    bi = BrowseItem.directory(di.name, di.path, di.url, Song.SOURCE_WEBDAV);
+            String error = null;
+            try {
+                if (is189) {
+                    // 天翼：URL 即 folderId（"cloud189://<folderId>" 或根 "-11"）
+                    String folderId = url != null && url.startsWith("cloud189://")
+                            ? url.substring("cloud189://".length()) : Cloud189Api.ROOT_ID;
+                    Cloud189Api api = new Cloud189Api(requireContext());
+                    List<Cloud189Api.DavItem> items;
+                    try {
+                        items = api.listDir(folderId);
+                    } catch (java.io.IOException e) {
+                        if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
+                            items = api.listDir(folderId);
+                        } else {
+                            throw e;
+                        }
+                    }
+                    for (Cloud189Api.DavItem di : items) {
+                        BrowseItem bi;
+                        if (di.isDirectory) {
+                            bi = BrowseItem.directory(di.name, di.path, di.url, Song.SOURCE_WEBDAV);
+                        } else {
+                            bi = BrowseItem.webdavSong(di.name, di.path, di.url, di.size, di.modified, di.contentType);
+                        }
+                        browseItems.add(bi);
+                    }
                 } else {
-                    bi = BrowseItem.webdavSong(di.name, di.path, di.url, di.size, di.modified, di.contentType);
+                    List<WebDavScanner.DavItem> davItems = webDavScanner.listDirectory(url);
+                    for (WebDavScanner.DavItem di : davItems) {
+                        BrowseItem bi;
+                        if (di.isDirectory) {
+                            bi = BrowseItem.directory(di.name, di.path, di.url, Song.SOURCE_WEBDAV);
+                        } else {
+                            bi = BrowseItem.webdavSong(di.name, di.path, di.url, di.size, di.modified, di.contentType);
+                        }
+                        browseItems.add(bi);
+                    }
                 }
-                browseItems.add(bi);
+            } catch (Exception e) {
+                error = e.getMessage();
+            }
+            final List<BrowseItem> result = browseItems;
+            final String err = error;
+            // 天翼：记录子目录名（下钻后再返回/下钻时路径栏能显示名字）
+            if (is189) {
+                for (BrowseItem bi : browseItems) {
+                    if (bi.isDirectory && bi.url != null && bi.url.startsWith("cloud189://")) {
+                        cloud189DirNames.put(bi.url, bi.name);
+                    }
+                }
             }
             runOnUi(() -> {
-                if (isActivityGone()) return;
+                if (isActivityGone() || token != cloudNavToken) return;
                 browseLoading.setVisibility(View.GONE);
+                if (err != null && result.isEmpty()) {
+                    rvBrowse.setVisibility(View.GONE);
+                    tvSetupMsg.setText("加载失败：" + err);
+                    webdavSetupArea.setVisibility(View.VISIBLE);
+                    btnGoWebDavSettings.setVisibility(is189 ? View.GONE : View.VISIBLE);
+                    return;
+                }
                 rvBrowse.setVisibility(View.VISIBLE);
-                browseAdapter.setItems(browseItems);
+                browseAdapter.setItems(result);
                 lastLoadedBiliUrl = null;
                 updateCountText();
+                // 路径栏修正：当前目录名与各级父目录名已在缓存中
+                if (is189) {
+                    String label = buildCloud189PathLabel(url);
+                    if (label != null) tvBrowsePath.setText(label);
+                }
             });
         });
     }
 
     private void navigateCloudBack() {
+        if (activeNetSource == null) return; // 已在根层
         if (cloudNavStack.isEmpty()) {
+            // 根目录内"上一级"回源列表（天翼自定义根/WebDAV 根/WebDAV 服务器根一致）
             cloudCurrentUrl = null;
             saveWebDavNavState();
-            loadWebDavItems();
+            showNetSourceList();
             return;
         }
         String parentUrl = cloudNavStack.pop();
@@ -1195,15 +1392,28 @@ public class MainFragment extends BaseFloatFragment {
         navigateCloudTo(parentUrl);
     }
 
-    // ==================== WebDAV 导航状态持久化 ====================
+    // ==================== 云盘导航状态持久化（按源分键） ====================
+
+    /** 清当前天翼源的持久化导航状态（设根/恢复全盘时用，防旧层级被恢复） */
+    private void clearCloud189NavState() {
+        try {
+            requireContext().getSharedPreferences(webDavNavKey(), Context.MODE_PRIVATE)
+                    .edit().clear().apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String webDavNavKey() {
+        return activeNetSource != null ? "webdav_nav_" + activeNetSource.id : "webdav_nav";
+    }
 
     private void saveWebDavNavState() {
-        saveNavState("webdav_nav", cloudCurrentUrl, cloudNavStack, "保存WebDAV导航状态失败");
+        saveNavState(webDavNavKey(), cloudCurrentUrl, cloudNavStack, "保存云盘导航状态失败");
     }
 
     private void restoreWebDavNavState() {
         if (cloudCurrentUrl != null || !cloudNavStack.isEmpty()) return;
-        String[] result = restoreNavState("webdav_nav", cloudNavStack, "恢复WebDAV导航状态失败");
+        String[] result = restoreNavState(webDavNavKey(), cloudNavStack, "恢复云盘导航状态失败");
         if (result != null) cloudCurrentUrl = result[0];
     }
 
@@ -1714,10 +1924,51 @@ public class MainFragment extends BaseFloatFragment {
         return url;
     }
 
+    /** url 是否在当前天翼根之下（根本身或导航栈可达） */
+    private boolean isCloud189UnderRoot(String url, String rootUrl189) {
+        if (url == null) return false;
+        if (url.equals(rootUrl189)) return true;
+        // 导航栈里含根（即从根正常下钻而来）
+        for (String u : cloudNavStack) {
+            if (u.equals(rootUrl189)) return true;
+        }
+        // 无法判定（冷恢复栈空）：取根 id 相等与否保守判断——URL 本身不携带层级信息，
+        // 冷恢复单 URL 场景一律放行（显示时名字未知会回根）
+        return true;
+    }
+
+    /**
+     * 天翼路径栏文案：url 为根(null/-11/cloud189://-11)时返回 "/ 天翼云盘"；
+     * 否则沿 cloudNavStack 依序拼出 "源名 / 父1 / 父2 / 当前"。
+     * 名字取自 cloud189DirNames（进入过的层级都有记录；冷恢复只回退到当前层名）
+     */
+    private String buildCloud189PathLabel(String url) {
+        if (activeNetSource == null) return null;
+        String rootLabel = activeNetSource.c189RootName != null && !activeNetSource.c189RootName.isEmpty()
+                ? activeNetSource.c189RootName : activeNetSource.name;
+        String rootUrl189 = "cloud189://" + activeNetSource.c189Root();
+        if (url == null || rootUrl189.equals(url)) {
+            return "/ " + rootLabel;
+        }
+        String curName = cloud189DirNames.get(url);
+        if (curName == null) return null; // 名字未知：保留旧文案，列表回来后修正
+        StringBuilder sb = new StringBuilder("/ ").append(rootLabel);
+        // 栈内即"进入路径"，依序取父目录名（根本身不重复拼名）
+        for (String u : cloudNavStack) {
+            if (u.equals(rootUrl189)) continue;
+            String n = cloud189DirNames.get(u);
+            if (n != null) sb.append(" / ").append(n);
+        }
+        sb.append(" / ").append(curName);
+        return sb.toString();
+    }
+
     private String extractCloudDisplayPath(String url) {
-        String musicUrl = webDavConfig.getMusicUrl();
-        if (url != null && musicUrl != null && url.startsWith(musicUrl)) {
-            return url.substring(musicUrl.length());
+        String musicUrl = activeNetSource != null ? activeNetSource.rootUrl() : "";
+        if (musicUrl == null) musicUrl = "";
+        if (url != null && !musicUrl.isEmpty() && url.startsWith(musicUrl)) {
+            String rel = url.substring(musicUrl.length());
+            return rel.endsWith("/") && rel.length() > 1 ? rel.substring(0, rel.length() - 1) : rel;
         }
         try {
             int pathStart = url.indexOf("/", url.indexOf("//") + 2);
@@ -1970,6 +2221,12 @@ public class MainFragment extends BaseFloatFragment {
         final String dirName = item.name != null ? item.name.trim() : "";
         if (dirName.isEmpty()) return false;
         final Context ctx = requireContext();
+        // 天翼目录：长按 = 设根目录菜单（建歌单只对末级目录有效，天翼目录多为含子目录的层级）
+        if (item.url != null && item.url.startsWith("cloud189://")
+                && activeNetSource != null && activeNetSource.isCloud189()) {
+            showCloud189SetRootDialog(item);
+            return true;
+        }
         executor.execute(() -> {
             List<Song> songs = collectDirectorySongs(item, ctx);
             runOnUi(() -> {
@@ -1980,6 +2237,58 @@ public class MainFragment extends BaseFloatFragment {
             });
         });
         return true;
+    }
+
+    /** 天翼目录长按菜单：设为根目录 / 恢复整个云盘（统一左侧弹窗风格） */
+    private void showCloud189SetRootDialog(BrowseItem item) {
+        final Context ctx = requireContext();
+        final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+        float sf = playlistPopupScale(3);
+        android.widget.LinearLayout container =
+                buildPlaylistPanelContainer(ctx, "根目录设置", sf);
+        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        // 设为根
+        list.addView(buildPlaylistPanelItem(ctx, "设为根目录 · " + item.name, false, false, sf, v -> {
+            popup.dismiss();
+            NetSource src = NetSourceStore.getInstance(requireContext()).get(activeNetSource.id);
+            if (src != null && src.isCloud189()) {
+                src.c189RootId = item.path;   // path 即 folderId
+                src.c189RootName = item.name;
+                NetSourceStore.getInstance(requireContext()).upsert(src);
+                activeNetSource = src;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                cloud189DirNames.clear();
+                // 关键：连同持久化导航一起清，否则 loadWebDavItems 的 restore 会把旧 -11 层级恢复回来
+                clearCloud189NavState();
+                android.widget.Toast.makeText(ctx, "已设为根目录：" + item.name, android.widget.Toast.LENGTH_SHORT).show();
+                loadWebDavItems();
+            }
+        }));
+        // 恢复整个云盘
+        list.addView(buildPlaylistPanelItem(ctx, (activeNetSource.c189RootId == null
+                || activeNetSource.c189RootId.isEmpty())
+                ? "当前：整个云盘" : "恢复为整个云盘", false,
+                activeNetSource.c189RootId == null || activeNetSource.c189RootId.isEmpty(), sf, v -> {
+            popup.dismiss();
+            NetSource src = NetSourceStore.getInstance(requireContext()).get(activeNetSource.id);
+            if (src != null && src.isCloud189()) {
+                src.c189RootId = null;
+                src.c189RootName = null;
+                NetSourceStore.getInstance(requireContext()).upsert(src);
+                activeNetSource = src;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                cloud189DirNames.clear();
+                clearCloud189NavState();
+                android.widget.Toast.makeText(ctx, "已恢复为整个云盘", android.widget.Toast.LENGTH_SHORT).show();
+                loadWebDavItems();
+            }
+        }));
+        list.addView(buildPlaylistPanelItem(ctx, "取消", false, false, sf, v -> popup.dismiss()));
+        equalizePlaylistItemWidth(list);
+        showPlaylistPanelPopup(popup, ctx, container, list, sf);
     }
 
     /**
@@ -1997,7 +2306,37 @@ public class MainFragment extends BaseFloatFragment {
                 return songs;
             }
             if (item.source == Song.SOURCE_WEBDAV) {
-                WebDavScanner scanner = new WebDavScanner(new WebDavConfig(ctx));
+                // 天翼目录：url 为 cloud189://folderId，走天翼列目录
+                if (item.url != null && item.url.startsWith("cloud189://")) {
+                    try {
+                        String folderId = item.url.substring("cloud189://".length());
+                        Cloud189Api api = new Cloud189Api(ctx);
+                        List<Cloud189Api.DavItem> items189;
+                        try {
+                            items189 = api.listDir(folderId);
+                        } catch (java.io.IOException e) {
+                            if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
+                                items189 = api.listDir(folderId);
+                            } else {
+                                throw e;
+                            }
+                        }
+                        List<Song> songs = new ArrayList<>();
+                        for (Cloud189Api.DavItem di : items189) {
+                            if (di.isDirectory) return null;
+                            songs.add(WebDavScanner.davItemToSong(new WebDavScanner.DavItem(
+                                    di.name, di.path, di.url, false, di.size, di.modified, null), 0));
+                        }
+                        return songs;
+                    } catch (Exception e) {
+                        return null;
+                    }
+                }
+                // WebDAV：按 URL 找归属源（多源），找不到按激活源兜底
+                NetSource src = NetSourceStore.getInstance(ctx).matchByUrl(item.url);
+                if (src == null) src = NetSourceStore.getInstance(ctx).activeWebDav();
+                if (src == null) return null;
+                WebDavScanner scanner = new WebDavScanner(src);
                 List<WebDavScanner.DavItem> davItems = scanner.listDirectory(item.url);
                 List<Song> songs = new ArrayList<>();
                 for (WebDavScanner.DavItem di : davItems) {

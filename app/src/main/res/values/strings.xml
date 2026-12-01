@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">静心音乐</string>
+    <string name="cloud189_logged_hint">已登录天翼云盘，扫码页仅在会话失效时出现</string>
+    <string name="cloud189_login_hint">请用「天翼云盘」App 扫码登录</string>
 </resources>

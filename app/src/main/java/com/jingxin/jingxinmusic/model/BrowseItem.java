@@ -40,13 +40,42 @@ public class BrowseItem {
     /** 歌单内容类型： RADIO=电台歌单（空时卡片用电台图标），其他=音乐歌单（空时用默认耳机图标） */
     public boolean playlistIsRadio;
 
-    /** 歌单卡片专属 source（与四音源值不冲突） */
+    // 源卡片字段（云盘 Tab 根层专用，source == SOURCE_NET_LIST）
+    public String sourceId;        // NetSource.id
+    public String sourceType;      // NetSource.type（webdav/...）
+    public String sourceName;      // 显示名
+
+    /** 源列表层专属 source（点卡片=进入该源浏览） */
+    public static final int SOURCE_NET_LIST = -2;
+    /** 新建源卡片 path（点击进源管理新增页） */
+    public static final String NET_LIST_ADD_PATH = "netsource://new";
+
+    /** 源列表层专属 source（与四音源值不冲突） */
     public static final int SOURCE_PLAYLIST = -1;
 
     /** 新建歌单卡片的特殊 playlistId（path 为 playlist://new） */
     public static final long PLAYLIST_ID_NEW = -100L;
 
     public BrowseItem() {}
+
+    /**
+     * 创建网络音源卡片项（云盘 Tab 根层）
+     * @param sourceId NetSource.id
+     * @param name 显示名
+     * @param type NetSource.type，传 null 表示"新建源"卡片
+     */
+    public static BrowseItem netSourceCard(String sourceId, String name, String type) {
+        BrowseItem item = new BrowseItem();
+        item.name = name;
+        item.path = type == null ? NET_LIST_ADD_PATH : "netsource://" + sourceId;
+        item.url = item.path;
+        item.isDirectory = true;
+        item.source = SOURCE_NET_LIST;
+        item.sourceId = sourceId;
+        item.sourceType = type;
+        item.sourceName = name;
+        return item;
+    }
 
     /**
      * 创建歌单卡片项（歌单Tab列表层）

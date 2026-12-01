@@ -2,6 +2,7 @@ package com.jingxin.jingxinmusic.util;
 
 import android.util.Log;
 
+import com.jingxin.jingxinmusic.model.NetSource;
 import com.jingxin.jingxinmusic.model.Song;
 import com.thegrizzlylabs.sardineandroid.DavResource;
 import com.thegrizzlylabs.sardineandroid.Sardine;
@@ -55,13 +56,32 @@ public class WebDavScanner {
 
     private final Sardine sardine;
     private final WebDavConfig config;
+    private final NetSource source;
 
+    /** 多源：按 NetSource 构造（M1 起的推荐方式） */
+    public WebDavScanner(NetSource source) {
+        this.source = source;
+        this.config = null;
+        this.sardine = new OkHttpSardine();
+        if (source.username != null && !source.username.isEmpty()) {
+            sardine.setCredentials(source.username, source.password);
+        }
+    }
+
+    /** 旧单源：按 WebDavConfig 构造（兼容存量调用点） */
     public WebDavScanner(WebDavConfig config) {
+        this.source = null;
         this.config = config;
         this.sardine = new OkHttpSardine();
         if (!config.getUsername().isEmpty()) {
             sardine.setCredentials(config.getUsername(), config.getPassword());
         }
+    }
+
+    /** 当前根目录 URL（按构造方式取） */
+    private String rootMusicUrl() {
+        if (source != null) return source.rootUrl();
+        return config.getMusicUrl();
     }
 
     /**
@@ -70,7 +90,7 @@ public class WebDavScanner {
      */
     public String testConnection() {
         try {
-            String url = config.getMusicUrl();
+            String url = rootMusicUrl();
             if (url.isEmpty()) return "未配置服务器地址";
             List<DavResource> resources = sardine.list(url, 0);
             if (resources == null || resources.isEmpty()) {
@@ -157,7 +177,7 @@ public class WebDavScanner {
     public List<DavItem> listDirectory(String dirUrl) {
         List<DavItem> items = new ArrayList<>();
         try {
-            String url = dirUrl != null ? dirUrl : config.getMusicUrl();
+            String url = dirUrl != null ? dirUrl : rootMusicUrl();
             // 确保目录URL以/结尾
             url = ensureTrailingSlash(url);
 
@@ -274,7 +294,10 @@ public class WebDavScanner {
     public static Song davItemToSong(DavItem item, long id) {
         Song song = new Song();
         song.id = id;
-        song.sourceType = Song.SOURCE_WEBDAV; // 必须标记来源：否则歌单持久化后按本地处理（id=0 致拼贴墙封面撞键）
+        // 必须标记来源：否则歌单持久化后按本地处理（id=0 致拼贴墙封面撞键）。
+        // 天翼项 url 为 cloud189:// 协议，按协议归 SOURCE_CLOUD189
+        song.sourceType = (item.url != null && item.url.startsWith("cloud189://"))
+                ? Song.SOURCE_CLOUD189 : Song.SOURCE_WEBDAV;
         song.title = nameWithoutExtension(item.name);
         song.artist = "";
         song.album = "";

@@ -163,7 +163,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3.5dp"
-                android:text="WebDAV"
+                android:text="云盘"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:singleLine="true" />
@@ -381,7 +381,7 @@
                 android:id="@+id/tv_webdav_setup_msg"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="配置WebDAV以浏览云端音乐"
+                android:text="添加网络音乐源（WebDAV / 云盘）以浏览云端音乐"
                 android:textSize="16sp"
                 android:layout_marginTop="16dp" />
 

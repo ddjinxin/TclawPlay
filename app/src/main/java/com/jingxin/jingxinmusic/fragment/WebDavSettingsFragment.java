@@ -1,6 +1,5 @@
 package com.jingxin.jingxinmusic.fragment;
 
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -329,17 +328,34 @@ public class WebDavSettingsFragment extends BaseFloatFragment {
         config.setPassword(etPassword.getText().toString().trim());
         config.setMusicPath(etMusicPath.getText().toString().trim());
         config.setEnabled(true);
+        // 同步到多源列表的 legacy 源（M1：新旧配置并存，NetSourceStore 为浏览/播放主数据源）
+        syncLegacyToNetSource();
         // 同时备份到Download目录，卸载重装后可恢复
         config.exportToDownload();
-        // 通知Service重建DataSource（认证头需要更新）
-        // 用 startService 投递：Service 仅在 onStartCommand 处理此 action，广播无接收方（旧实现会静默丢失）
-        Intent configIntent = new Intent(com.jingxin.jingxinmusic.service.MusicPlayerService.ACTION_WEBDAV_CONFIG_CHANGED);
-        configIntent.setClass(requireContext(), com.jingxin.jingxinmusic.service.MusicPlayerService.class);
-        try {
-            requireContext().startService(configIntent);
-        } catch (Exception ignored) {}
         // 保存后备份文件可能新建，刷新提取按钮状态
         updateImportButton();
+    }
+
+    /** 旧配置页保存时，把内容同步为 NetSourceStore 里的 legacy 源 */
+    private void syncLegacyToNetSource() {
+        try {
+            com.jingxin.jingxinmusic.util.NetSourceStore store =
+                    com.jingxin.jingxinmusic.util.NetSourceStore.getInstance(requireContext());
+            com.jingxin.jingxinmusic.model.NetSource s = store.get("legacy");
+            if (s == null) {
+                s = new com.jingxin.jingxinmusic.model.NetSource();
+                s.id = "legacy";
+                s.name = "我的 WebDAV";
+            }
+            s.type = com.jingxin.jingxinmusic.model.NetSource.TYPE_WEBDAV;
+            s.serverUrl = config.getServerUrl();
+            s.rootPath = config.getMusicPath();
+            s.username = config.getUsername();
+            s.password = config.getPassword();
+            s.enabled = true;
+            store.upsert(s);
+        } catch (Exception ignored) {
+        }
     }
 
     private void testConnection() {

@@ -4,11 +4,15 @@ import android.content.Context;
 import android.util.Log;
 
 import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.CacheSpan;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+
+import com.jingxin.jingxinmusic.model.NetSource;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -65,29 +69,50 @@ public class WebDavCacheManager {
     }
 
     /**
-     * 创建带缓存的HTTP DataSource.Factory
-     * CacheDataSource包装OkHttpDataSource，实现：缓存命中→本地读取，缓存未命中→网络拉取+写入缓存
+     * 创建带缓存的HTTP DataSource.Factory（多源版：按 URL 归属源注入认证头）
+     * ResolvingDataSource 在每个请求解析时按 URL 找归属源，只给该源的请求加 Basic Auth；
+     * 缓存键用稳定化 URL（见 cacheKeyOf），源换端口/账号不影响已缓存内容。
      */
-    public DataSource.Factory createCachedHttpDataSourceFactory(
-            OkHttpClient okHttpClient, WebDavConfig config) {
+    public DataSource.Factory createCachedHttpDataSourceFactory(OkHttpClient okHttpClient, Context context) {
         if (cache == null) {
-            // 缓存不可用，降级为普通HTTP请求
             Log.w(TAG, "缓存不可用，降级为无缓存模式");
-            return new OkHttpDataSource.Factory(okHttpClient)
-                    .setUserAgent("JingXinMusic")
-                    .setDefaultRequestProperties(createAuthHeaders(config));
+            return new ResolvingDataSource.Factory(
+                    new OkHttpDataSource.Factory(okHttpClient).setUserAgent("JingXinMusic"),
+                    dataSpec -> resolveAuth(context, dataSpec));
         }
-
-        // 上游：OkHttp + WebDAV认证
-        DataSource.Factory upstreamFactory = new OkHttpDataSource.Factory(okHttpClient)
-                .setUserAgent("JingXinMusic")
-                .setDefaultRequestProperties(createAuthHeaders(config));
-
-        // 缓存层：CacheDataSource包装上游
+        DataSource.Factory upstreamFactory = new ResolvingDataSource.Factory(
+                new OkHttpDataSource.Factory(okHttpClient).setUserAgent("JingXinMusic"),
+                dataSpec -> resolveAuth(context, dataSpec));
         return new CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(upstreamFactory)
+                .setCacheKeyFactory(cacheKeyFactory)
                 .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE);
+    }
+
+    /** 仅注头解析逻辑（天翼等自定义源后续在 NetSourceStore 扩展） */
+    private DataSpec resolveAuth(Context context, DataSpec dataSpec) {
+        NetSource src = NetSourceStore.getInstance(context).matchByUrl(
+                dataSpec.uri.toString());
+        if (src == null) return dataSpec; // 非云盘源（B站/电台/在线封面等）原样放行
+        String auth = src.authHeader();
+        if (auth == null) return dataSpec;
+        return dataSpec.buildUpon()
+                .setHttpRequestHeaders(java.util.Collections.singletonMap("Authorization", auth))
+                .build();
+    }
+
+    /** 缓存键工厂：统一走 cacheKeyOf（默认=URL 本身，WebDAV URL 稳定可直接做键） */
+    private final androidx.media3.datasource.cache.CacheKeyFactory cacheKeyFactory =
+            dataSpec -> cacheKeyOf(dataSpec.uri.toString());
+
+    /**
+     * 稳定缓存键：与 URL 解耦，防直链类源（每次 URL 不同）缓存失效。
+     * WebDAV：URL 稳定，直接用；天翼（M5）：cloud189://<sourceId>/<fileId> 走 "c:" 前缀。
+     */
+    public static String cacheKeyOf(String url) {
+        if (url == null) return "";
+        return url;
     }
 
     /**
@@ -103,7 +128,7 @@ public class WebDavCacheManager {
      */
     public boolean isFullyCached(String url) {
         if (cache == null || url == null) return false;
-        return cache.isCached(url, 0, -1);
+        return cache.isCached(cacheKeyOf(url), 0, -1);
     }
 
     /**
@@ -131,18 +156,6 @@ public class WebDavCacheManager {
         int mb = config.getCacheSizeMb();
         if (mb <= 0) return Long.MAX_VALUE; // 无限制
         return (long) mb * 1024L * 1024L;
-    }
-
-    /**
-     * 创建WebDAV认证请求头
-     */
-    private Map<String, String> createAuthHeaders(WebDavConfig config) {
-        Map<String, String> headers = new HashMap<>();
-        String auth = config.getAuthHeader();
-        if (auth != null && !auth.isEmpty()) {
-            headers.put("Authorization", auth);
-        }
-        return headers;
     }
 
     /**

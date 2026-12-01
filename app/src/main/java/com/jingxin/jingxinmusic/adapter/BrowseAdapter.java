@@ -78,6 +78,11 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     // 封面加载
     // 4 线程：电台台标/目录卡封面/歌曲封面共用此池，2 线程时电台 50 台下载会堵住其他 Tab 的封面恢复
     private final ExecutorService coverExecutor = Executors.newFixedThreadPool(4);
+    /** 天翼目录封面专用单线程串行队列：签名API穿透递归较重，并发会打爆连接线程
+     * （实测 118 个 pi.cloud.189.cn 线程卡死 UI）；必须串行 */
+    private final ExecutorService cloud189CoverExecutor = Executors.newSingleThreadExecutor();
+    /** 天翼目录封面在途去重：同 key 去重防重复穿透 */
+    private final Set<String> c189CoverInFlight = new HashSet<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Set<String> loadingCovers = new HashSet<>();
 
@@ -236,6 +241,27 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
             Bitmap folderCached = folderKey != null ? folderCoverCache.get(folderKey) : null;
             if (folderCached != null) {
                 holder.ivFolderCover.setCoverBitmap(folderCached);
+            } else if (item.url != null && item.url.startsWith("cloud189://")) {
+                // 天翼目录卡：串行队列 + 在途去重（并发穿透会打爆天翼连接线程）
+                final String c189Key = item.url;
+                if (c189CoverInFlight.add(c189Key)) {
+                    final int pos = position;
+                    cloud189CoverExecutor.execute(() -> {
+                        try {
+                            Bitmap cover = findFirstCoverInDirectory(item);
+                            if (cover != null) {
+                                if (folderKey != null) folderCoverCache.put(folderKey, cover);
+                                uiHandler.post(() -> {
+                                    if (holder.getAdapterPosition() == pos) {
+                                        holder.ivFolderCover.setCoverBitmap(cover);
+                                    }
+                                });
+                            }
+                        } finally {
+                            c189CoverInFlight.remove(c189Key);
+                        }
+                    });
+                }
             } else {
                 coverExecutor.execute(() -> {
                     Bitmap cover = item.source == BrowseItem.SOURCE_PLAYLIST
@@ -768,7 +794,10 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
      */
     private Bitmap findFirstCoverInDirectory(BrowseItem dirItem) {
         Bitmap result;
-        if (dirItem.source == Song.SOURCE_WEBDAV) {
+        if (dirItem.url != null && dirItem.url.startsWith("cloud189://")) {
+            // 天翼目录：同 WebDAV 机制——穿透找第一首歌名 → 用已缓存歌封面 → 目录级落盘
+            result = findCloud189Cover(dirItem);
+        } else if (dirItem.source == Song.SOURCE_WEBDAV) {
             result = findWebDavCover(dirItem);
         } else if (dirItem.source == Song.SOURCE_BILI) {
             result = findBiliCover(dirItem);
@@ -844,6 +873,103 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     }
 
     /** WebDAV目录：先查本地缓存，未命中则远程扫描 */
+    /** 天翼目录封面：目录级缓存 → 穿透找第一首歌名 → 已缓存歌封面落盘目录键 */
+    private Bitmap findCloud189Cover(BrowseItem dirItem) {
+        try {
+            String dirUrl = dirItem.url; // cloud189://<folderId>
+            if (dirUrl == null) return null;
+
+            // 第0步：目录级缓存（与 WebDAV 共用缓存目录，键不同协议不撞）
+            File cacheDir = getWebDavCacheDir();
+            if (cacheDir != null) {
+                File cacheFile = new File(cacheDir, webdavUrlToCacheName(dirUrl));
+                if (cacheFile.exists() && cacheFile.length() > 0) {
+                    Bitmap cached = BitmapUtil.decodeSampledFromFile(cacheFile.getAbsolutePath(), 200, 200);
+                    if (cached != null) return cached;
+                }
+            }
+
+            // 穿透找第一首音乐文件名（天翼签名 API，含会话自动续期）
+            String songName = findFirstCloud189SongName(dirUrl, 3);
+            if (songName != null) {
+                Bitmap cover = CoverLoader.findCachedCoverByName(context, songName);
+                if (cover == null) {
+                    // 本地歌封面缺失：在线补搜一次（串行队列内，不占 UI），
+                    // 命中落盘歌封面缓存（后续该歌在歌曲卡/播放页也直接命中），
+                    // 再落目录级缓存 —— 目录封面与歌封面形成闭环
+                    cover = fetchCoverBlocking(songName);
+                }
+                if (cover != null && cacheDir != null) {
+                    saveCoverCache(cover, new File(cacheDir, webdavUrlToCacheName(dirUrl)));
+                    return cover;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** 串行线程内同步在线搜封面（天翼目录封面补搜用） */
+    private Bitmap fetchCoverBlocking(String songName) {
+        try {
+            String clean = com.jingxin.jingxinmusic.util.CoverFetcher.cleanTitleForSearch(songName);
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final Bitmap[] out = new Bitmap[1];
+            com.jingxin.jingxinmusic.util.CoverFetcher.fetchCover(clean, "", new com.jingxin.jingxinmusic.util.CoverFetcher.CoverCallback() {
+                @Override
+                public void onCoverFetched(Bitmap coverBitmap) {
+                    out[0] = coverBitmap;
+                    latch.countDown();
+                }
+                @Override
+                public void onError(String errorMessage) {
+                    latch.countDown();
+                }
+            });
+            latch.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            return out[0];
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 递归扫描天翼目录找第一首音乐文件名 */
+    private String findFirstCloud189SongName(String dirUrl, int maxDepth) {
+        if (maxDepth <= 0) return null;
+        try {
+            String folderId = dirUrl.startsWith("cloud189://")
+                    ? dirUrl.substring("cloud189://".length()) : dirUrl;
+            com.jingxin.jingxinmusic.util.Cloud189Api api =
+                    new com.jingxin.jingxinmusic.util.Cloud189Api(context);
+            java.util.List<com.jingxin.jingxinmusic.util.Cloud189Api.DavItem> items;
+            try {
+                items = api.listDir(folderId);
+            } catch (java.io.IOException e) {
+                android.util.Log.w("C189Cover", "listDir IOException: " + e.getMessage());
+                if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
+                    items = api.listDir(folderId);
+                } else {
+                    return null;
+                }
+            }
+            if (items == null) return null;
+            for (com.jingxin.jingxinmusic.util.Cloud189Api.DavItem item : items) {
+                // listDir 返回的文件项已在 API 层按音乐扩展名过滤，非目录即歌（name 已去扩展名）
+                if (!item.isDirectory) {
+                    return item.name;
+                }
+            }
+            for (com.jingxin.jingxinmusic.util.Cloud189Api.DavItem item : items) {
+                if (item.isDirectory) {
+                    String result = findFirstCloud189SongName(item.url, maxDepth - 1);
+                    if (result != null) return result;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private Bitmap findWebDavCover(BrowseItem dirItem) {
 
         try {
@@ -865,12 +991,14 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
                 }
             }
 
-            com.jingxin.jingxinmusic.util.WebDavConfig config =
-                    new com.jingxin.jingxinmusic.util.WebDavConfig(context);
-            if (config == null || !config.isConfigured()) return null;
+            // 多源：按 URL 找归属源，找不到按激活源兜底
+            com.jingxin.jingxinmusic.model.NetSource src =
+                    com.jingxin.jingxinmusic.util.NetSourceStore.getInstance(context).matchByUrl(dirUrl);
+            if (src == null) src = com.jingxin.jingxinmusic.util.NetSourceStore.getInstance(context).activeWebDav();
+            if (src == null || !src.isConfigured()) return null;
 
             com.jingxin.jingxinmusic.util.WebDavScanner scanner =
-                    new com.jingxin.jingxinmusic.util.WebDavScanner(config);
+                    new com.jingxin.jingxinmusic.util.WebDavScanner(src);
 
             // 递归查找第一首音乐文件
             String songName = findFirstSongName(scanner, dirUrl, 3);
