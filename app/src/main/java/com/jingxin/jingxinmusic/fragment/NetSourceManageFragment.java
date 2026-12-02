@@ -73,15 +73,17 @@ public class NetSourceManageFragment extends BaseFloatFragment {
                 }
                 return;
             }
-            String[] items = {"WebDAV（群晖/坚果云/AList 等）", "天翼云盘（扫码登录）"};
+            String[] items = {"WebDAV（群晖/坚果云/AList 等）", "天翼云盘（扫码登录）", "阿里云盘（扫码登录）"};
             new android.app.AlertDialog.Builder(requireContext())
                     .setTitle("添加网络音源")
                     .setItems(items, (d, which) -> {
                         if (getActivity() instanceof HostActivity) {
                             if (which == 0) {
                                 ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true);
-                            } else {
+                            } else if (which == 1) {
                                 ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
+                            } else {
+                                ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
                             }
                         }
                     })
@@ -208,7 +210,7 @@ public class NetSourceManageFragment extends BaseFloatFragment {
         TextView tvBadge = new TextView(requireContext());
         tvBadge.setTextSize(12);
         tvBadge.setTextColor(textSecondary);
-        String badge = s.isWebDav() ? "WebDAV" : "天翼云盘";
+        String badge = s.isWebDav() ? "WebDAV" : (s.isAliyun() ? "阿里云盘" : "天翼云盘");
         tvBadge.setText(badge);
         head.addView(tvBadge);
         row.addView(head);
@@ -228,7 +230,7 @@ public class NetSourceManageFragment extends BaseFloatFragment {
         ops.setOrientation(LinearLayout.HORIZONTAL);
         ops.setGravity(android.view.Gravity.END);
 
-        // 天翼源无 WebDAV 表单字段可编辑（会话由扫码管理），不显示编辑按钮
+        // 云盘源无 WebDAV 表单字段可编辑（会话由扫码管理），不显示编辑按钮
         if (s.isWebDav()) {
             Button btnEdit = mkOp("编辑", null, 0xFF2196F3);
             btnEdit.setOnClickListener(v -> {
@@ -242,12 +244,18 @@ public class NetSourceManageFragment extends BaseFloatFragment {
             });
             ops.addView(btnEdit);
         } else {
-            // 天翼源：右击"编辑"位置改为"重新扫码"直达登录页
+            // 云盘源：右击"编辑"位置改为"重新扫码"——先清旧会话强制走完整扫码流程
             Button btnRelogin = mkOp("重新扫码", null, 0xFF2196F3);
             btnRelogin.setOnClickListener(v -> {
+                if (s.isAliyun()) {
+                    com.jingxin.jingxinmusic.util.AliyunApi.clearSession(requireContext());
+                } else if (s.isCloud189()) {
+                    com.jingxin.jingxinmusic.util.Cloud189Api.clearSession(requireContext());
+                    com.jingxin.jingxinmusic.util.Cloud189Api.invalidateUrlCache();
+                }
                 if (getActivity() instanceof HostActivity) {
                     ((HostActivity) requireActivity()).navigateTo(
-                            new Cloud189LoginFragment(), true);
+                            s.isAliyun() ? new AliyunLoginFragment() : new Cloud189LoginFragment(), true);
                 }
             });
             ops.addView(btnRelogin);
@@ -287,6 +295,13 @@ public class NetSourceManageFragment extends BaseFloatFragment {
                 .setTitle("删除源")
                 .setMessage("删除「" + s.name + "」？已缓存内容与歌单引用不受影响。")
                 .setPositiveButton("删除", (d, w) -> {
+                    // 云盘源删除时连登录会话一起清（否则重扫码会命中残留 token）
+                    if (s.isCloud189()) {
+                        com.jingxin.jingxinmusic.util.Cloud189Api.clearSession(requireContext());
+                        com.jingxin.jingxinmusic.util.Cloud189Api.invalidateUrlCache();
+                    } else if (s.isAliyun()) {
+                        com.jingxin.jingxinmusic.util.AliyunApi.clearSession(requireContext());
+                    }
                     NetSourceStore.getInstance(requireContext()).delete(s.id);
                     rebuildList();
                     Toast.makeText(requireContext(), "已删除", Toast.LENGTH_SHORT).show();

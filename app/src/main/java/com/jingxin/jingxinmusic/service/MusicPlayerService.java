@@ -40,7 +40,9 @@ import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.util.AudioEffectManager;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
-import com.jingxin.jingxinmusic.util.Cloud189Api;
+import com.jingxin.jingxinmusic.cloud.CloudProvider;
+import com.jingxin.jingxinmusic.cloud.CloudProviders;
+import com.jingxin.jingxinmusic.cloud.CloudRefs;
 import com.jingxin.jingxinmusic.util.CompatUtil;
 import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.FileUtil;
@@ -890,9 +892,9 @@ public class MusicPlayerService extends Service {
             return;
         }
 
-        // 天翼云盘歌曲：filePath 为 cloud189://<fileId>，异步解析短时效直链后播放
-        if (song.filePath != null && song.filePath.startsWith("cloud189://")) {
-            playCloud189Song(song, position);
+        // 云盘歌曲：filePath 为 scheme://id，按引用分发 Provider 异步解析短时效直链后播放
+        if (CloudRefs.isCloudRef(song.filePath)) {
+            playCloudSong(song, position);
             return;
         }
 
@@ -934,7 +936,7 @@ public class MusicPlayerService extends Service {
         if (path == null || path.isEmpty()) return;
         if (path.startsWith("http") || path.startsWith("content://")
                 || path.startsWith("bili://") || path.startsWith("radio://")
-                || path.startsWith("cloud189://")) return;
+                || CloudRefs.isCloudRef(path)) return;
         if (!MusicScanner.isInvalidArtist(song.artist)) return;
         if (!artistResolveTriedPaths.add(path)) return;
         if (artistResolveExecutor == null) {
@@ -1001,7 +1003,7 @@ public class MusicPlayerService extends Service {
         }
         // 仅本地文件（content URI 无法直接读标签/扫描）
         if (path == null || path.startsWith("http") || path.startsWith("content://")
-                || path.startsWith("bili://") || path.startsWith("cloud189://")) {
+                || path.startsWith("bili://") || CloudRefs.isCloudRef(path)) {
             if (audioEffectManager != null) audioEffectManager.setLoudnessGainAsync(0f);
             applyPlayerVolume(1f);
             return;
@@ -1213,29 +1215,36 @@ public class MusicPlayerService extends Service {
      * B站歌曲播放：异步获取音频流URL，然后用exoPlayer + requestHeaders播放
      */
     /**
-     * 天翼云盘歌曲：异步取播放直链（约5分钟时效，Cloud189Api 内部轻缓存），
-     * 拿到后用带 UA/Referer 的专用 MediaSource 播放（与 B 站同型）。
-     * 会话过期自动用 refreshToken 续期一次。
+     * 云盘歌曲：按引用取 Provider，异步解析短时效直链（Provider 内部负责会话续期），
+     * 拿到后用带该源 UA/Referer 的专用 MediaSource 播放（与 B 站同型）。
      */
-    /** 最近一次天翼直链解析失败原因（AUTH* 会话过期标记） */
-    private volatile String lastC189Error;
+    /** 最近一次云盘直链解析失败原因（AUTH* 会话过期标记） */
+    private volatile String lastCloudError;
 
-    private void playCloud189Song(Song song, int position) {
-        String fileId = song.filePath.substring("cloud189://".length()).split("/")[0];
+    private void playCloudSong(Song song, int position) {
+        final String ref = song.filePath;
         biliFetching = true; // 复用取流防重入标记
-        lastC189Error = null;
+        lastCloudError = null;
         new Thread(() -> {
-            Cloud189Api api = new Cloud189Api(this);
-            String url;
+            String url = null;
+            String srcName = "云盘";
+            java.util.Map<String, String> headers = java.util.Collections.emptyMap();
             try {
-                url = api.resolveUrlWithRefresh(fileId);
+                CloudProvider provider = CloudProviders.forRef(this, ref);
+                if (provider == null) throw new java.io.IOException("未找到该云盘源");
+                if (provider.source() != null && provider.source().name != null) {
+                    srcName = provider.source().name;
+                }
+                headers = provider.playHeaders();
+                url = provider.resolvePlayUrl(ref);
             } catch (Exception e) {
-                url = null;
-                lastC189Error = e.getMessage();
-                Log.e(TAG, "天翼直链解析失败: " + e.getMessage());
+                lastCloudError = e.getMessage();
+                Log.e(TAG, "云盘直链解析失败: " + e.getMessage());
             }
             final String playUrl = url;
-            final String errMsg = lastC189Error;
+            final String errMsg = lastCloudError;
+            final java.util.Map<String, String> playHeaders = headers;
+            final String sourceName = srcName;
             handler.post(() -> {
                 biliFetching = false;
                 if (playUrl == null || playUrl.isEmpty()) {
@@ -1244,7 +1253,7 @@ public class MusicPlayerService extends Service {
                         Intent errIntent = new Intent(ACTION_PLAY_STATE_CHANGED);
                         errIntent.setPackage(getPackageName());
                         errIntent.putExtra("play_error", true);
-                        errIntent.putExtra("error_message", "天翼登录已过期，请重新扫码（云盘-天翼云盘）");
+                        errIntent.putExtra("error_message", sourceName + "登录已过期，请重新扫码");
                         sendBroadcast(errIntent);
                         return;
                     }
@@ -1256,26 +1265,26 @@ public class MusicPlayerService extends Service {
                     }
                     return;
                 }
-                startCloud189Playback(song, playUrl, position);
+                startCloudPlayback(song, playUrl, position, playHeaders);
             });
-        }, "Cloud189UrlFetcher").start();
+        }, "CloudUrlFetcher").start();
     }
 
-    /** 天翼直链播放：OkHttp 带天翼 UA+Referer 构造 MediaSource（绕过全局 CacheDataSource 的 URL 注入） */
-    private void startCloud189Playback(Song song, String url, int position) {
+    /** 云盘直链播放：OkHttp 带该源请求头构造 MediaSource（绕过全局 CacheDataSource 的 URL 注入） */
+    private void startCloudPlayback(Song song, String url, int position,
+                                    java.util.Map<String, String> headers) {
         try {
             releaseFallbackPlayer();
             isFallbackMode = false;
             if (audioEffectManager != null) audioEffectManager.setFallbackMode(false);
             exoPlayer.stop();
 
-            OkHttpClient c189Client = new OkHttpClient.Builder().build();
-            OkHttpDataSource.Factory c189Factory = new OkHttpDataSource.Factory(c189Client)
-                    .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                            + "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .setDefaultRequestProperties(Cloud189Api.playHeaders());
+            OkHttpClient cloudClient = new OkHttpClient.Builder().build();
+            OkHttpDataSource.Factory cloudFactory = new OkHttpDataSource.Factory(cloudClient)
+                    .setDefaultRequestProperties(headers != null ? headers
+                            : new java.util.HashMap<String, String>());
 
-            DataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, c189Factory);
+            DataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, cloudFactory);
             DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory);
 
             MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
@@ -1304,9 +1313,9 @@ public class MusicPlayerService extends Service {
             updateNotification();
             sendSongChangedBroadcast(song, position);
             savePlaybackContext();
-            Log.i(TAG, "天翼播放启动: " + song.title);
+            Log.i(TAG, "云盘播放启动: " + song.title);
         } catch (Exception e) {
-            Log.e(TAG, "天翼播放启动失败: " + e.getMessage());
+            Log.e(TAG, "云盘播放启动失败: " + e.getMessage());
             handlePlaybackError(song);
         }
     }

@@ -129,10 +129,36 @@ public class NetSourceStore {
         delete("cloud189");
     }
 
+    public void ensureAliyunSource() {
+        for (NetSource s : list()) {
+            if (s.isAliyun()) return;
+        }
+        NetSource s = new NetSource();
+        s.id = "aliyun";
+        s.name = "阿里云盘";
+        s.type = NetSource.TYPE_ALIYUN;
+        s.enabled = true;
+        upsert(s);
+    }
+
+    /** 删除阿里源（退出登录时调用） */
+    public void removeAliyunSource() {
+        delete("aliyun");
+    }
+
     public void setActiveId(String id) {
         if (id != null && get(id) != null) {
             prefs.edit().putString(KEY_ACTIVE, id).apply();
         }
+    }
+
+    /** 按类型找源（云盘类按类型唯一），找不到返回 null */
+    public NetSource findByType(String type) {
+        if (type == null) return null;
+        for (NetSource s : list()) {
+            if (type.equals(s.type)) return s;
+        }
+        return null;
     }
 
     /** 当前激活的 WebDAV 源（天翼源激活时返回 null） */

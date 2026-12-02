@@ -234,7 +234,7 @@ public static void load(Context context, Song song, int reqWidth, int reqHeight,
                 //    HTTP URL 本就没有可靠的"内嵌封面"通道，直接跳过走在线。
                 if (song.filePath != null && !song.filePath.startsWith("http://")
                         && !song.filePath.startsWith("https://")
-                        && !song.filePath.startsWith("cloud189://")) {
+                        && !com.jingxin.jingxinmusic.cloud.CloudRefs.isCloudRef(song.filePath)) {
                     // 解码尺寸与落盘尺寸解耦：回调用请求尺寸，落盘用 ≥600 的高清版。
                     // 否则轮播/迷你栏等小尺寸请求会把共享磁盘缓存写成低分图，
                     // 之后每次加载都判低分重走内嵌/在线（“每切一首歌都重新拉封面”的根因）。

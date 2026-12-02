@@ -295,9 +295,9 @@ public class WebDavScanner {
         Song song = new Song();
         song.id = id;
         // 必须标记来源：否则歌单持久化后按本地处理（id=0 致拼贴墙封面撞键）。
-        // 天翼项 url 为 cloud189:// 协议，按协议归 SOURCE_CLOUD189
-        song.sourceType = (item.url != null && item.url.startsWith("cloud189://"))
-                ? Song.SOURCE_CLOUD189 : Song.SOURCE_WEBDAV;
+        // 云盘项 url 为 scheme:// 协议，按协议归对应来源；其余按 WebDAV
+        int cloudType = com.jingxin.jingxinmusic.cloud.CloudRefs.sourceTypeOf(item.url);
+        song.sourceType = cloudType > 0 ? cloudType : Song.SOURCE_WEBDAV;
         song.title = nameWithoutExtension(item.name);
         song.artist = "";
         song.album = "";

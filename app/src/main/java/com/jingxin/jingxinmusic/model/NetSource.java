@@ -12,6 +12,7 @@ import org.json.JSONObject;
 public class NetSource {
     public static final String TYPE_WEBDAV = "webdav";
     public static final String TYPE_CLOUD189 = "cloud189";
+    public static final String TYPE_ALIYUN = "aliyun";
 
     public String id;         // 稳定主键（"n"+时间戳；迁移源固定 "legacy"）
     public String name;       // 显示名（"群晖"、"天翼云盘"）
@@ -22,6 +23,10 @@ public class NetSource {
     public String password;   // webdav 密码
     // 天翼：自定义根目录（folderId+名字；空 = 整个云盘 -11）
     public String c189RootId;
+    // 阿里：根（"盘名:fileId"，如 "resource:root"/"resource:音乐"；空 = 资源盘根）
+    public String aliyunRootDrive;
+    public String aliyunRootId;
+    public String aliyunRootName;
     public String c189RootName;
     public boolean enabled = true;
 
@@ -37,12 +42,21 @@ public class NetSource {
         return TYPE_CLOUD189.equals(type);
     }
 
+    public boolean isAliyun() {
+        return TYPE_ALIYUN.equals(type);
+    }
+
+    /** 是否云盘类源（非 WebDAV；后续阿里云盘等直接复用此判断） */
+    public boolean isCloudDrive() {
+        return !isWebDav();
+    }
+
     public boolean isConfigured() {
         if (isWebDav()) {
             return serverUrl != null && !serverUrl.isEmpty() && serverUrl.startsWith("http");
         }
-        // 天翼：会话有效性由 Cloud189Api 管理，这里恒可用（未登录时由浏览流程引导）
-        return isCloud189();
+        // 云盘：会话有效性由各自 Provider 管理，这里恒可用（未登录时由浏览流程引导）
+        return isCloudDrive();
     }
 
     /** 天翼：有效根 folderId（未设置为全局根 -11） */
@@ -97,6 +111,9 @@ public class NetSource {
             o.put("rootPath", rootPath == null ? "" : rootPath);
             o.put("username", username == null ? "" : username);
             o.put("password", password == null ? "" : password);
+            o.put("aliyunRootDrive", aliyunRootDrive == null ? "" : aliyunRootDrive);
+            o.put("aliyunRootId", aliyunRootId == null ? "" : aliyunRootId);
+            o.put("aliyunRootName", aliyunRootName == null ? "" : aliyunRootName);
             o.put("c189RootId", c189RootId == null ? "" : c189RootId);
             o.put("c189RootName", c189RootName == null ? "" : c189RootName);
             o.put("enabled", enabled);
@@ -115,6 +132,9 @@ public class NetSource {
         s.rootPath = o.optString("rootPath", "");
         s.username = o.optString("username", "");
         s.password = o.optString("password", "");
+        s.aliyunRootDrive = o.optString("aliyunRootDrive", "");
+        s.aliyunRootId = o.optString("aliyunRootId", "");
+        s.aliyunRootName = o.optString("aliyunRootName", "");
         s.c189RootId = o.optString("c189RootId", "");
         s.c189RootName = o.optString("c189RootName", "");
         s.enabled = o.optBoolean("enabled", true);

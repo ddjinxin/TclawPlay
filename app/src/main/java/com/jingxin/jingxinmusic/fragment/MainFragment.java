@@ -45,6 +45,12 @@ import com.jingxin.jingxinmusic.HostActivity;
 import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.adapter.BrowseAdapter;
 import com.jingxin.jingxinmusic.adapter.SongAdapter;
+import com.jingxin.jingxinmusic.cloud.AliyunProvider;
+import com.jingxin.jingxinmusic.cloud.Cloud189Provider;
+import com.jingxin.jingxinmusic.cloud.CloudItem;
+import com.jingxin.jingxinmusic.cloud.CloudProvider;
+import com.jingxin.jingxinmusic.cloud.CloudProviders;
+import com.jingxin.jingxinmusic.cloud.CloudRefs;
 import com.jingxin.jingxinmusic.model.BrowseItem;
 import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.service.MusicPlayerService;
@@ -52,6 +58,7 @@ import com.jingxin.jingxinmusic.service.MusicPlayerService.MusicPlayerBinder;
 import com.jingxin.jingxinmusic.util.BitmapUtil;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
+import com.jingxin.jingxinmusic.util.AliyunApi;
 import com.jingxin.jingxinmusic.util.Cloud189Api;
 import com.jingxin.jingxinmusic.util.CompatUtil;
 import com.jingxin.jingxinmusic.util.FavoriteManager;
@@ -152,10 +159,7 @@ public class MainFragment extends BaseFloatFragment {
     private String localCurrentDir = null;
 
     // Cloud browse state
-    private WebDavScanner webDavScanner;
     private Stack<String> cloudNavStack = new Stack<>();
-    /** 天翼目录名缓存：cloud189://<folderId> → 目录名（路径栏显示用；WebDAV 走 URL 截相对路径不查此表） */
-    private final java.util.Map<String, String> cloud189DirNames = new java.util.HashMap<>();
     private Stack<String> biliNavStack = new Stack<>();
     private String biliCurrentUrl = null;
     private String cloudCurrentUrl = null;
@@ -1178,6 +1182,29 @@ public class MainFragment extends BaseFloatFragment {
             return;
         }
 
+        if (activeNetSource.isAliyun()) {
+            if (!AliyunApi.hasSession(requireContext())) {
+                if (getActivity() instanceof HostActivity) {
+                    ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
+                }
+                activeNetSource = null;
+                showNetSourceList();
+                return;
+            }
+            NetSourceStore.getInstance(requireContext()).ensureAliyunSource();
+            restoreWebDavNavState();
+            CloudProvider provider = CloudProviders.of(requireContext(), activeNetSource);
+            String rootRef = provider != null ? provider.root() : null;
+            String url = cloudCurrentUrl != null ? cloudCurrentUrl : rootRef;
+            if (cloudCurrentUrl != null && provider != null
+                    && !provider.isUnderRoot(cloudCurrentUrl)) {
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                url = rootRef;
+            }
+            navigateCloudTo(url);
+            return;
+        }
         if (activeNetSource.isCloud189()) {
             // 未登录 → 直接进扫码页，登录成功后返回自动出现目录
             if (!Cloud189Api.hasSession(requireContext())) {
@@ -1190,13 +1217,15 @@ public class MainFragment extends BaseFloatFragment {
             }
             NetSourceStore.getInstance(requireContext()).ensureCloud189Source(null);
             restoreWebDavNavState();
-            String rootUrl189 = "cloud189://" + activeNetSource.c189Root();
-            String url = cloudCurrentUrl != null ? cloudCurrentUrl : rootUrl189;
+            CloudProvider provider = CloudProviders.of(requireContext(), activeNetSource);
+            String rootRef = provider != null ? provider.root() : null;
+            String url = cloudCurrentUrl != null ? cloudCurrentUrl : rootRef;
             // 换过根目录后，持久化里可能存了新根之外的旧 URL（或反之）——超出根下翻层的直接回根
-            if (cloudCurrentUrl != null && !isCloud189UnderRoot(cloudCurrentUrl, rootUrl189)) {
+            if (cloudCurrentUrl != null && provider != null
+                    && !provider.isUnderRoot(cloudCurrentUrl)) {
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
-                url = rootUrl189;
+                url = rootRef;
             }
             navigateCloudTo(url);
             return;
@@ -1208,7 +1237,6 @@ public class MainFragment extends BaseFloatFragment {
                 showNetSourceList();
                 return;
             }
-            webDavScanner = new WebDavScanner(activeNetSource);
             restoreWebDavNavState();
             String url = cloudCurrentUrl != null ? cloudCurrentUrl : activeNetSource.rootUrl();
             navigateCloudTo(url);
@@ -1235,7 +1263,7 @@ public class MainFragment extends BaseFloatFragment {
         updateCountText();
     }
 
-    /** “＋添加源”：选择源类型（WebDAV 表单 / 天翼扫码），同款左侧统一风格弹窗 */
+    /** “＋添加源”：选择源类型（WebDAV 表单 / 天翼·阿里扫码），同款左侧统一风格弹窗 */
     private void showAddSourceDialog() {
         final Context ctx = requireContext();
         final android.widget.PopupWindow popup = new android.widget.PopupWindow();
@@ -1251,6 +1279,10 @@ public class MainFragment extends BaseFloatFragment {
             popup.dismiss();
             addSourcePick(1);
         }));
+        list.addView(buildPlaylistPanelItem(ctx, "阿里云盘 · 扫码登录", false, false, sf, v -> {
+            popup.dismiss();
+            addSourcePick(2);
+        }));
         list.addView(buildPlaylistPanelItem(ctx, "取消", false, false, sf, v -> popup.dismiss()));
         equalizePlaylistItemWidth(list);
         showPlaylistPanelPopup(popup, ctx, container, list, sf);
@@ -1260,15 +1292,17 @@ public class MainFragment extends BaseFloatFragment {
         if (getActivity() instanceof HostActivity) {
             if (which == 0) {
                 ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true);
-            } else {
+            } else if (which == 1) {
                 ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
+            } else {
+                ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
             }
         }
     }
 
     /** 点源卡片：切换浏览源 */
     private void enterNetSource(NetSource s) {
-        if (s == null || !(s.isWebDav() || s.isCloud189())) return;
+        if (s == null || CloudProviders.of(requireContext(), s) == null) return;
         cloudNavStack.clear();
         cloudCurrentUrl = null;
         activeNetSource = s;
@@ -1290,10 +1324,12 @@ public class MainFragment extends BaseFloatFragment {
         String displayPath = extractCloudDisplayPath(url);
         String prefix = activeNetSource != null ? activeNetSource.name : "";
         tvBrowsePath.setText("/ " + prefix + (displayPath.isEmpty() ? "" : " / " + displayPath));
-        final boolean is189 = activeNetSource != null && activeNetSource.isCloud189();
-        // 天翼：URL 只有 folderId，名字在列表返回后才知 —— 先按栈缓存拼，列表回来后再修正
-        if (is189) {
-            String pending = buildCloud189PathLabel(url);
+        final CloudProvider provider = activeNetSource != null
+                ? CloudProviders.of(requireContext(), activeNetSource) : null;
+        final boolean isCloud = provider != null && activeNetSource.isCloudDrive();
+        // 云盘：引用只有 folderId，名字在列表返回后才知 —— 先按栈缓存拼，列表回来后再修正
+        if (isCloud) {
+            String pending = buildCloudPathLabel(url);
             if (pending != null) tvBrowsePath.setText(pending);
         }
 
@@ -1305,44 +1341,16 @@ public class MainFragment extends BaseFloatFragment {
             List<BrowseItem> browseItems = new ArrayList<>();
             String error = null;
             try {
-                if (is189) {
-                    // 天翼：URL 即 folderId（"cloud189://<folderId>" 或根 "-11"）
-                    String folderId = url != null && url.startsWith("cloud189://")
-                            ? url.substring("cloud189://".length()) : Cloud189Api.ROOT_ID;
-                    Cloud189Api api = new Cloud189Api(requireContext());
-                    List<Cloud189Api.DavItem> items;
-                    try {
-                        items = api.listDir(folderId);
-                    } catch (java.io.IOException e) {
-                        if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
-                            items = api.listDir(folderId);
-                        } else {
-                            throw e;
-                        }
-                    }
-                    for (Cloud189Api.DavItem di : items) {
-                        browseItems.add(netBrowseItem(di.name, di.path, di.url,
-                                di.isDirectory, di.size, di.modified, di.contentType));
-                    }
-                } else {
-                    for (WebDavScanner.DavItem di : webDavScanner.listDirectory(url)) {
-                        browseItems.add(netBrowseItem(di.name, di.path, di.url,
-                                di.isDirectory, di.size, di.modified, di.contentType));
-                    }
+                if (provider == null) throw new java.io.IOException("未找到该网络音源");
+                for (CloudItem ci : provider.listDir(url)) {
+                    browseItems.add(netBrowseItem(ci.name, ci.path, ci.url,
+                            ci.isDirectory, ci.size, ci.modified, ci.contentType));
                 }
             } catch (Exception e) {
                 error = e.getMessage();
             }
             final List<BrowseItem> result = browseItems;
             final String err = error;
-            // 天翼：记录子目录名（下钻后再返回/下钻时路径栏能显示名字）
-            if (is189) {
-                for (BrowseItem bi : browseItems) {
-                    if (bi.isDirectory && bi.url != null && bi.url.startsWith("cloud189://")) {
-                        cloud189DirNames.put(bi.url, bi.name);
-                    }
-                }
-            }
             runOnUi(() -> {
                 if (isActivityGone() || token != cloudNavToken) return;
                 browseLoading.setVisibility(View.GONE);
@@ -1350,7 +1358,7 @@ public class MainFragment extends BaseFloatFragment {
                     rvBrowse.setVisibility(View.GONE);
                     tvSetupMsg.setText("加载失败：" + err);
                     webdavSetupArea.setVisibility(View.VISIBLE);
-                    btnGoWebDavSettings.setVisibility(is189 ? View.GONE : View.VISIBLE);
+                    btnGoWebDavSettings.setVisibility(isCloud ? View.GONE : View.VISIBLE);
                     return;
                 }
                 rvBrowse.setVisibility(View.VISIBLE);
@@ -1358,8 +1366,8 @@ public class MainFragment extends BaseFloatFragment {
                 lastLoadedBiliUrl = null;
                 updateCountText();
                 // 路径栏修正：当前目录名与各级父目录名已在缓存中
-                if (is189) {
-                    String label = buildCloud189PathLabel(url);
+                if (isCloud) {
+                    String label = buildCloudPathLabel(url);
                     if (label != null) tvBrowsePath.setText(label);
                 }
             });
@@ -1920,39 +1928,27 @@ public class MainFragment extends BaseFloatFragment {
         return url;
     }
 
-    /** url 是否在当前天翼根之下（根本身或导航栈可达） */
-    private boolean isCloud189UnderRoot(String url, String rootUrl189) {
-        if (url == null) return false;
-        if (url.equals(rootUrl189)) return true;
-        // 导航栈里含根（即从根正常下钻而来）
-        for (String u : cloudNavStack) {
-            if (u.equals(rootUrl189)) return true;
-        }
-        // 无法判定（冷恢复栈空）：取根 id 相等与否保守判断——URL 本身不携带层级信息，
-        // 冷恢复单 URL 场景一律放行（显示时名字未知会回根）
-        return true;
-    }
-
     /**
-     * 天翼路径栏文案：url 为根(null/-11/cloud189://-11)时返回 "/ 天翼云盘"；
+     * 云盘路径栏文案：url 为根时返回 "/ 根名"；
      * 否则沿 cloudNavStack 依序拼出 "源名 / 父1 / 父2 / 当前"。
-     * 名字取自 cloud189DirNames（进入过的层级都有记录；冷恢复只回退到当前层名）
+     * 名字来自 Provider 的目录名缓存（进入过的层级都有记录；冷恢复只回退到当前层名）
      */
-    private String buildCloud189PathLabel(String url) {
+    private String buildCloudPathLabel(String url) {
         if (activeNetSource == null) return null;
-        String rootLabel = activeNetSource.c189RootName != null && !activeNetSource.c189RootName.isEmpty()
-                ? activeNetSource.c189RootName : activeNetSource.name;
-        String rootUrl189 = "cloud189://" + activeNetSource.c189Root();
-        if (url == null || rootUrl189.equals(url)) {
+        CloudProvider provider = CloudProviders.of(requireContext(), activeNetSource);
+        if (provider == null) return null;
+        String rootLabel = provider.rootLabel();
+        String rootRef = provider.root();
+        if (url == null || url.equals(rootRef)) {
             return "/ " + rootLabel;
         }
-        String curName = cloud189DirNames.get(url);
+        String curName = provider.nameOf(url);
         if (curName == null) return null; // 名字未知：保留旧文案，列表回来后修正
         StringBuilder sb = new StringBuilder("/ ").append(rootLabel);
         // 栈内即"进入路径"，依序取父目录名（根本身不重复拼名）
         for (String u : cloudNavStack) {
-            if (u.equals(rootUrl189)) continue;
-            String n = cloud189DirNames.get(u);
+            if (u.equals(rootRef)) continue;
+            String n = provider.nameOf(u);
             if (n != null) sb.append(" / ").append(n);
         }
         sb.append(" / ").append(curName);
@@ -2217,10 +2213,10 @@ public class MainFragment extends BaseFloatFragment {
         final String dirName = item.name != null ? item.name.trim() : "";
         if (dirName.isEmpty()) return false;
         final Context ctx = requireContext();
-        // 天翼目录：长按 = 设根目录菜单（建歌单只对末级目录有效，天翼目录多为含子目录的层级）
-        if (item.url != null && item.url.startsWith("cloud189://")
-                && activeNetSource != null && activeNetSource.isCloud189()) {
-            showCloud189SetRootDialog(item);
+        // 云盘目录：长按 = 设根目录菜单（建歌单只对末级目录有效，云盘目录多为含子目录的层级）
+        if (CloudRefs.isCloudRef(item.url)
+                && activeNetSource != null && activeNetSource.isCloudDrive()) {
+            showCloudSetRootDialog(item);
             return true;
         }
         executor.execute(() -> {
@@ -2235,8 +2231,8 @@ public class MainFragment extends BaseFloatFragment {
         return true;
     }
 
-    /** 天翼目录长按菜单：设为根目录 / 恢复整个云盘（统一左侧弹窗风格） */
-    private void showCloud189SetRootDialog(BrowseItem item) {
+    /** 云盘目录长按菜单：设为根目录 / 恢复默认根（统一左侧弹窗风格；天翼与阿里共用） */
+    private void showCloudSetRootDialog(BrowseItem item) {
         final Context ctx = requireContext();
         final android.widget.PopupWindow popup = new android.widget.PopupWindow();
         float sf = playlistPopupScale(3);
@@ -2248,14 +2244,24 @@ public class MainFragment extends BaseFloatFragment {
         list.addView(buildPlaylistPanelItem(ctx, "设为根目录 · " + item.name, false, false, sf, v -> {
             popup.dismiss();
             NetSource src = NetSourceStore.getInstance(requireContext()).get(activeNetSource.id);
-            if (src != null && src.isCloud189()) {
-                src.c189RootId = item.path;   // path 即 folderId
-                src.c189RootName = item.name;
+            if (src != null && src.isCloudDrive()) {
+                if (src.isAliyun()) {
+                    // 阿里：driveId 取当前引用，folderId 即 item.path
+                    String body = item.url != null && item.url.startsWith("aliyun://")
+                            ? item.url.substring("aliyun://".length()) : "";
+                    String driveId = body.contains("/") ? body.substring(0, body.indexOf('/')) : "";
+                    src.aliyunRootDrive = driveId;
+                    src.aliyunRootId = item.path;
+                    src.aliyunRootName = item.name;
+                } else {
+                    src.c189RootId = item.path;   // path 即 folderId
+                    src.c189RootName = item.name;
+                }
                 NetSourceStore.getInstance(requireContext()).upsert(src);
                 activeNetSource = src;
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
-                cloud189DirNames.clear();
+                Cloud189Provider.clearLabels();
                 // 关键：连同持久化导航一起清，否则 loadWebDavItems 的 restore 会把旧 -11 层级恢复回来
                 clearCloud189NavState();
                 android.widget.Toast.makeText(ctx, "已设为根目录：" + item.name, android.widget.Toast.LENGTH_SHORT).show();
@@ -2263,22 +2269,30 @@ public class MainFragment extends BaseFloatFragment {
             }
         }));
         // 恢复整个云盘
-        list.addView(buildPlaylistPanelItem(ctx, (activeNetSource.c189RootId == null
-                || activeNetSource.c189RootId.isEmpty())
-                ? "当前：整个云盘" : "恢复为整个云盘", false,
-                activeNetSource.c189RootId == null || activeNetSource.c189RootId.isEmpty(), sf, v -> {
+        boolean hasCustomRoot = activeNetSource.isAliyun()
+                ? (activeNetSource.aliyunRootId != null && !activeNetSource.aliyunRootId.isEmpty())
+                : (activeNetSource.c189RootId != null && !activeNetSource.c189RootId.isEmpty());
+        list.addView(buildPlaylistPanelItem(ctx, hasCustomRoot
+                ? "恢复为默认" : "当前：默认根", false, !hasCustomRoot, sf, v -> {
             popup.dismiss();
             NetSource src = NetSourceStore.getInstance(requireContext()).get(activeNetSource.id);
-            if (src != null && src.isCloud189()) {
-                src.c189RootId = null;
-                src.c189RootName = null;
+            if (src != null && src.isCloudDrive()) {
+                if (src.isAliyun()) {
+                    src.aliyunRootDrive = null;
+                    src.aliyunRootId = null;
+                    src.aliyunRootName = null;
+                } else {
+                    src.c189RootId = null;
+                    src.c189RootName = null;
+                }
                 NetSourceStore.getInstance(requireContext()).upsert(src);
                 activeNetSource = src;
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
-                cloud189DirNames.clear();
+                if (src.isAliyun()) AliyunProvider.clearLabels();
+                else Cloud189Provider.clearLabels();
                 clearCloud189NavState();
-                android.widget.Toast.makeText(ctx, "已恢复为整个云盘", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(ctx, "已恢复为默认根", android.widget.Toast.LENGTH_SHORT).show();
                 loadWebDavItems();
             }
         }));
@@ -2302,26 +2316,17 @@ public class MainFragment extends BaseFloatFragment {
                 return songs;
             }
             if (item.source == Song.SOURCE_WEBDAV) {
-                // 天翼目录：url 为 cloud189://folderId，走天翼列目录
-                if (item.url != null && item.url.startsWith("cloud189://")) {
+                // 云盘目录：url 为 scheme://id，按引用取 Provider 列目录
+                if (CloudRefs.isCloudRef(item.url)) {
                     try {
-                        String folderId = item.url.substring("cloud189://".length());
-                        Cloud189Api api = new Cloud189Api(ctx);
-                        List<Cloud189Api.DavItem> items189;
-                        try {
-                            items189 = api.listDir(folderId);
-                        } catch (java.io.IOException e) {
-                            if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
-                                items189 = api.listDir(folderId);
-                            } else {
-                                throw e;
-                            }
-                        }
+                        CloudProvider provider = CloudProviders.forRef(ctx, item.url);
+                        if (provider == null) return null;
                         List<Song> songs = new ArrayList<>();
-                        for (Cloud189Api.DavItem di : items189) {
-                            if (di.isDirectory) return null;
+                        for (CloudItem ci : provider.listDir(item.url)) {
+                            if (ci.isDirectory) return null;
                             songs.add(WebDavScanner.davItemToSong(new WebDavScanner.DavItem(
-                                    di.name, di.path, di.url, false, di.size, di.modified, null), 0));
+                                    ci.name, ci.path, ci.url, false, ci.size, ci.modified,
+                                    ci.contentType), 0));
                         }
                         return songs;
                     } catch (Exception e) {

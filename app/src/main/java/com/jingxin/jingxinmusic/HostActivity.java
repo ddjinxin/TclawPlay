@@ -60,6 +60,9 @@ public class HostActivity extends BaseFloatActivity {
      * @param addToBackStack 是否加入返回栈（仅非悬浮态有效）
      */
     public void navigateTo(Fragment fragment, boolean addToBackStack) {
+        android.util.Log.d("NavDebug", "navigateTo " + fragment.getClass().getSimpleName()
+                + " floating=" + LecoFloatManager.getInstance().isFloating()
+                + " resumed=" + (getLifecycle().getCurrentState() == androidx.lifecycle.Lifecycle.State.RESUMED));
         FragmentTransaction ft = getSupportFragmentManager().beginTransaction()
                 .replace(R.id.fragment_container, fragment);
         if (addToBackStack) ft.addToBackStack(null);
@@ -129,6 +132,8 @@ public class HostActivity extends BaseFloatActivity {
 
     @Override
     public void onBackPressed() {
+        android.util.Log.d("NavDebug", "onBackPressed floating="
+                + LecoFloatManager.getInstance().isFloating(), new Exception("who-called"));
         if (LecoFloatManager.getInstance().isFloating()) {
             // 悬浮态：Activity 已被 onStop，FragmentManager 处于 stopped 状态
             // popBackStack / popBackStackImmediate 都会抛 IllegalStateException
