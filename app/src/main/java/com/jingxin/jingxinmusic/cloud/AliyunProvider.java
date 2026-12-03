@@ -7,23 +7,20 @@ import com.jingxin.jingxinmusic.util.AliyunApi;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 阿里云盘源：目录/播放引用为 aliyun://<driveId>/<fileId>。
- * 音乐通常在资源盘（resource_drive_id），rootDrive 未设置时默认 resource。
+ * 未设自定义根时，根层合并展示 我的云盘/资源库/备份盘 三个空间的全部内容。
  * 直链 4h 时效，取链时自动续期一次；目录名缓存供路径栏使用。
  */
 public class AliyunProvider implements CloudProvider {
 
     /** 目录名缓存：aliyun://<driveId>/<folderId> → 目录名 */
     private static final Map<String, String> LABELS = new ConcurrentHashMap<>();
-    /** drive 类型名 */
-    private static final String DRIVE_RESOURCE = "resource";
-    private static final String DRIVE_DEFAULT = "default";
-    private static final String DRIVE_BACKUP = "backup";
 
     private final Context context;
     private final NetSource source;
@@ -62,20 +59,14 @@ public class AliyunProvider implements CloudProvider {
         String folderId = (source != null && source.aliyunRootId != null && !source.aliyunRootId.isEmpty())
                 ? source.aliyunRootId : "root";
         if (drive.isEmpty()) {
-            // 未设根：先用已解析的 drive id（存于目录名缓存特殊键），否则用占位（首次浏览时定位资源盘）
-            String cached = LABELS.get(SCHEME_ROOT_DRIVE);
-            if (cached != null) return CloudRefs.SCHEME_ALIYUN + cached + "/" + folderId;
+            // 未设根：根层合并三个空间，占位 drive 交给 listDir 识别
             return CloudRefs.SCHEME_ALIYUN + "?" + "/" + folderId;
         }
         return CloudRefs.SCHEME_ALIYUN + drive + "/" + folderId;
     }
 
-    private static final String SCHEME_ROOT_DRIVE = "aliyun-root-drive";
-
-    /** 已解析的实际 drive id（login/listDir 后写入） */
-    static void rememberRootDrive(String driveId) {
-        if (driveId != null && !driveId.isEmpty()) LABELS.put(SCHEME_ROOT_DRIVE, driveId);
-    }
+    /** 三个空间的显示名，顺序对应 getDrives() 返回值：resource / backup / default */
+    private static final String[] SPACE_NAMES = {"资源库", "备份盘", "我的云盘"};
 
     @Override
     public boolean isUnderRoot(String ref) {
@@ -87,22 +78,17 @@ public class AliyunProvider implements CloudProvider {
         AliyunApi api = new AliyunApi(context);
         String driveId = driveOf(ref);
         String folderId = fileIdOf(ref);
+        // 未设自定义根的根层：合并 我的云盘/资源库/备份盘 三个空间的内容
+        boolean noCustomRoot = source == null || source.aliyunRootDrive == null
+                || source.aliyunRootDrive.isEmpty();
+        if (noCustomRoot && "root".equals(folderId)) return listMergedRoot(api);
+
         if (driveId.isEmpty() || "?".equals(driveId)) {
-            // 未定位过 drive：资源盘优先，无则默认盘
+            // 未定位过 drive（如自定义根缺 driveId）：资源盘优先，无则默认盘
             String[] drives = api.getDrives();
             driveId = !drives[0].isEmpty() ? drives[0] : (!drives[2].isEmpty() ? drives[2] : drives[1]);
-            rememberRootDrive(driveId);
         }
-        List<AliyunApi.DavItem> items;
-        try {
-            items = api.listDir(driveId, folderId);
-        } catch (IOException e) {
-            if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
-                items = api.listDir(driveId, folderId);
-            } else {
-                throw e;
-            }
-        }
+        List<AliyunApi.DavItem> items = listWithRefresh(api, driveId, folderId);
         List<CloudItem> out = new ArrayList<>();
         if (items == null) return out;
         for (AliyunApi.DavItem di : items) {
@@ -111,6 +97,54 @@ public class AliyunProvider implements CloudProvider {
             if (di.isDirectory && di.url != null) LABELS.put(di.url, di.name);
         }
         return out;
+    }
+
+    /** 根层合并：三个空间各列根目录，同名项追加空间名区分；目录优先、名称排序 */
+    private List<CloudItem> listMergedRoot(AliyunApi api) throws IOException {
+        String[] drives = api.getDrives();
+        List<CloudItem> merged = new ArrayList<>();
+        List<String> owners = new ArrayList<>();
+        Map<String, Integer> nameCount = new HashMap<>();
+        for (int i = 0; i < SPACE_NAMES.length && i < drives.length; i++) {
+            if (drives[i] == null || drives[i].isEmpty()) continue;
+            List<AliyunApi.DavItem> items;
+            try {
+                items = listWithRefresh(api, drives[i], "root");
+            } catch (IOException e) {
+                continue; // 某个空间不可用不影响其他空间
+            }
+            if (items == null) continue;
+            for (AliyunApi.DavItem di : items) {
+                merged.add(new CloudItem(di.name, di.path, di.url, di.isDirectory,
+                        di.size, di.modified, di.contentType));
+                owners.add(SPACE_NAMES[i]);
+                Integer c = nameCount.get(di.name);
+                nameCount.put(di.name, c == null ? 1 : c + 1);
+                if (di.isDirectory && di.url != null) LABELS.put(di.url, di.name);
+            }
+        }
+        for (int i = 0; i < merged.size(); i++) {
+            CloudItem ci = merged.get(i);
+            Integer c = nameCount.get(ci.name);
+            if (c != null && c > 1) ci.name = ci.name + " · " + owners.get(i);
+        }
+        merged.sort((a, b) -> a.isDirectory != b.isDirectory
+                ? (a.isDirectory ? -1 : 1)
+                : String.CASE_INSENSITIVE_ORDER.compare(a.name, b.name));
+        return merged;
+    }
+
+    /** 列目录，token 过期自动续期一次 */
+    private List<AliyunApi.DavItem> listWithRefresh(AliyunApi api, String driveId, String folderId)
+            throws IOException {
+        try {
+            return api.listDir(driveId, folderId);
+        } catch (IOException e) {
+            if ("AUTH_EXPIRED".equals(e.getMessage()) && api.refreshSession()) {
+                return api.listDir(driveId, folderId);
+            }
+            throw e;
+        }
     }
 
     @Override

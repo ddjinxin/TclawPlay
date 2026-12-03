@@ -75,6 +75,51 @@ public class AliyunApi {
             .readTimeout(30, TimeUnit.SECONDS)
             .build();
 
+    /** 手动跟随重定向用（跳转链里截 /sign/callback?code） */
+    private static final OkHttpClient HTTP_NO_FOLLOW = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build();
+
+    /** 吸收 Set-Cookie 到内存会话（扫码会话专用，不落盘） */
+    private static void absorbSetCookies(Response r, Map<String, String> store) {
+        for (String s : r.headers("Set-Cookie")) {
+            int i = s.indexOf(';');
+            String nv = i > 0 ? s.substring(0, i) : s;
+            int eq = nv.indexOf('=');
+            if (eq > 0) store.put(nv.substring(0, eq).trim(), nv.substring(eq + 1).trim());
+        }
+    }
+
+    private static String cookieHeader(Map<String, String> store) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> e : store.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    /** 取 URL query 参数；没有返回 null */
+    private static String extractQueryParam(String url, String key) {
+        if (url == null) return null;
+        int q = url.indexOf('?');
+        if (q < 0) return null;
+        for (String pair : url.substring(q + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && key.equals(pair.substring(0, eq))) {
+                return pair.substring(eq + 1);
+            }
+        }
+        return null;
+    }
+
+    private static String firstNonEmpty(String a, String b) {
+        return a != null && !a.isEmpty() ? a : b;
+    }
+
     private final Context context;
 
     public AliyunApi(Context context) {
@@ -119,6 +164,241 @@ public class AliyunApi {
             this.modified = modified;
             this.contentType = contentType;
         }
+    }
+
+    // ===== 纯协议扫码登录（passport havana，无授权页）=====
+
+    /** 扫码会话：generate 与 query 须同 Cookie */
+    public static class QrSession {
+        public String t;
+        public String ck;
+        public String codeContent;   // 二维码内容（qrcodeCheck.htm?lgToken=...）
+        public final Map<String, String> cookies = new HashMap<>();
+        public final long bornAt = System.currentTimeMillis();
+        /** 码有效期保守 3 分钟，到期自动换码 */
+        public boolean expired() {
+            return System.currentTimeMillis() - bornAt > 180_000L;
+        }
+    }
+
+    /**
+     * 申请扫码会话：
+     * POST passport.aliyundrive.com/newlogin/qrcode/generate.do（appName=aliyun_drive&fromSite=52）
+     * 返回 t/ck/codeContent，并种下会话 Cookie（query 轮询必须带回）。
+     */
+    public QrSession beginQrLogin() throws IOException {
+        QrSession s = new QrSession();
+        Request req = new Request.Builder()
+                .url("https://passport.aliyundrive.com/newlogin/qrcode/generate.do"
+                        + "?appName=aliyun_drive&fromSite=52")
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", "https://www.aliyundrive.com/")
+                .header("Origin", "https://www.aliyundrive.com")
+                .post(RequestBody.create("appName=aliyun_drive&fromSite=52",
+                        MediaType.parse("application/x-www-form-urlencoded")))
+                .build();
+        try (Response r = HTTP.newCall(req).execute()) {
+            String body = r.body() != null ? r.body().string() : "";
+            absorbSetCookies(r, s.cookies);
+            if (r.code() != 200) throw new IOException("HTTP " + r.code());
+            JSONObject d = new JSONObject(body);
+            JSONObject data = d.optJSONObject("content") != null
+                    && d.optJSONObject("content").optJSONObject("data") != null
+                    ? d.optJSONObject("content").optJSONObject("data") : d;
+            s.t = data.optString("t", "");
+            s.ck = data.optString("ck", "");
+            s.codeContent = data.optString("codeContent", "");
+            if (s.t.isEmpty() || s.codeContent.isEmpty()) {
+                throw new IOException("二维码生成失败（" + body.substring(0,
+                        Math.min(120, body.length())) + "）");
+            }
+            return s;
+        } catch (JSONException e) {
+            throw new IOException("二维码响应无效");
+        }
+    }
+
+    /**
+     * 轮询一次扫码状态。返回 content.data（含 qrCodeStatus：
+     * NEW 待扫 / SCANED 已扫待确认 / CONFIRMED 已确认 / EXPIRED 过期 / CANCELED 取消）。
+     */
+    public JSONObject pollQrOnce(QrSession s) throws IOException {
+        Request req = new Request.Builder()
+                .url("https://passport.aliyundrive.com/newlogin/qrcode/query.do"
+                        + "?appName=aliyun_drive&fromSite=52")
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", "https://www.aliyundrive.com/")
+                .header("Origin", "https://www.aliyundrive.com")
+                .header("Cookie", cookieHeader(s.cookies))
+                .post(RequestBody.create("t=" + s.t + "&ck=" + s.ck,
+                        MediaType.parse("application/x-www-form-urlencoded")))
+                .build();
+        try (Response r = HTTP.newCall(req).execute()) {
+            String body = r.body() != null ? r.body().string() : "";
+            absorbSetCookies(r, s.cookies);
+            if (r.code() != 200) throw new IOException("HTTP " + r.code());
+            JSONObject d = new JSONObject(body);
+            JSONObject content = d.optJSONObject("content");
+            JSONObject data = content != null ? content.optJSONObject("data") : null;
+            return data != null ? data : new JSONObject();
+        } catch (JSONException e) {
+            throw new IOException("轮询响应无效");
+        }
+    }
+
+    /**
+     * 扫码确认后完成登录。confirmedData = query.do 的 content.data：
+     * 优先级 1) redirectUrl/iframeRedirectUrl 等跳转链里的 OAuth code → 走既有 loginByCode；
+     * 2) 直接携带 accessToken/refreshToken → 落会话；
+     * 3) bizExt（base64 JSON，老协议）内藏令牌 → 递归搜索后落会话。
+     * 全部失败返回 false（调用方提示重试；完整响应已记日志供迭代）。
+     */
+    public boolean completeQrLogin(QrSession s, JSONObject confirmedData) {
+        try {
+            // 1) 跳转 URL 里的 code
+            String[] urlKeys = {"iframeRedirectUrl", "redirectUrl", "parentRedirectUrl",
+                    "replaceUrl", "redirect"};
+            for (String key : urlKeys) {
+                String u = confirmedData.optString(key, "");
+                if (u.isEmpty()) continue;
+                String code = extractQueryParam(u, "code");
+                if (code != null && !code.isEmpty()) {
+                    loginByCode(code);
+                    return true;
+                }
+                // 跳转链：跟随重定向直到 /sign/callback?code=（带 passport 会话 Cookie）
+                code = followForCode(u, s);
+                if (code != null) {
+                    loginByCode(code);
+                    return true;
+                }
+            }
+            // 2) 直接令牌
+            String at = firstNonEmpty(confirmedData.optString("accessToken", ""),
+                    confirmedData.optString("access_token", ""));
+            String rt = firstNonEmpty(confirmedData.optString("refreshToken", ""),
+                    confirmedData.optString("refresh_token", ""));
+            if (!at.isEmpty() || !rt.isEmpty()) {
+                saveTokensAndKeys(at, rt, confirmedData.optString("userId",
+                        confirmedData.optString("user_id", "")));
+                return true;
+            }
+            // 3) bizExt 递归搜索（老 listen 协议：base64 JSON）
+            String biz = confirmedData.optString("bizExt", "");
+            if (!biz.isEmpty()) {
+                JSONObject found = new JSONObject();
+                if (deepSearchTokens(new JSONObject(new String(
+                        android.util.Base64.decode(biz, android.util.Base64.DEFAULT),
+                        StandardCharsets.UTF_8)), found, 0)) {
+                    if (found.length() > 0) {
+                        saveTokensAndKeys(found.optString("at", ""), found.optString("rt", ""),
+                                found.optString("uid", ""));
+                        return true;
+                    }
+                }
+            }
+            Log.e(TAG, "扫码确认但未识别登录数据: " + confirmedData);
+            return false;
+        } catch (Exception e) {
+            Log.e(TAG, "扫码登录完成失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** 跟随重定向链（≤6 跳）找 /sign/callback?code= */
+    private String followForCode(String startUrl, QrSession s) {
+        String u = startUrl;
+        for (int i = 0; i < 6 && u != null; i++) {
+            Request.Builder rb = new Request.Builder().url(u)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Referer", "https://auth.aliyundrive.com/");
+            if (u.contains("passport.aliyundrive.com") && !s.cookies.isEmpty()) {
+                rb.header("Cookie", cookieHeader(s.cookies));
+            }
+            try (Response r = HTTP_NO_FOLLOW.newCall(rb.get().build()).execute()) {
+                String loc = r.header("Location");
+                if (loc != null && !loc.isEmpty()) {
+                    u = loc.startsWith("http") ? loc
+                            : android.net.Uri.parse(u).buildUpon().path(loc).build().toString();
+                    String code = extractQueryParam(u, "code");
+                    if (code != null && !code.isEmpty() && u.contains("/sign/callback")) {
+                        return code;
+                    }
+                    continue;
+                }
+                String code = extractQueryParam(u, "code");
+                if (code != null && !code.isEmpty() && u.contains("/sign/callback")) return code;
+                return null;
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        String code = u != null ? extractQueryParam(u, "code") : null;
+        return (code != null && !code.isEmpty() && u != null && u.contains("/sign/callback"))
+                ? code : null;
+    }
+
+    /** bizExt 深度搜索：JSON 内任意层级里找 accessToken/refreshToken/userId */
+    private static boolean deepSearchTokens(Object node, JSONObject out, int depth)
+            throws JSONException {
+        if (depth > 5 || out.length() >= 3) return out.length() >= 2;
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            java.util.Iterator<String> kit = o.keys();
+            while (kit.hasNext()) {
+                String k = kit.next();
+                Object v = o.opt(k);
+                if (v instanceof String) {
+                    String lk = k.toLowerCase();
+                    if ((lk.contains("accesstoken") || lk.equals("at")) && out.optString("at").isEmpty()) {
+                        out.put("at", (String) v);
+                    } else if (lk.contains("refresh") && ((String) v).length() > 20
+                            && out.optString("rt").isEmpty()) {
+                        out.put("rt", (String) v);
+                    } else if ((lk.equals("userid") || lk.equals("uid") || lk.equals("uk"))
+                            && out.optString("uid").isEmpty()) {
+                        out.put("uid", (String) v);
+                    } else if (((String) v).trim().startsWith("{")) {
+                        try {
+                            deepSearchTokens(new JSONObject((String) v), out, depth + 1);
+                        } catch (JSONException ignored) {
+                        }
+                    }
+                } else if (v instanceof org.json.JSONArray) {
+                    org.json.JSONArray a = (org.json.JSONArray) v;
+                    for (int i = 0; i < a.length(); i++) deepSearchTokens(a.opt(i), out, depth + 1);
+                } else if (v instanceof JSONObject) {
+                    deepSearchTokens(v, out, depth + 1);
+                }
+            }
+        }
+        return out.length() >= 1;
+    }
+
+    /** 令牌直接落会话（与 loginByCode 同规格：设备密钥缺失时生成） */
+    private void saveTokensAndKeys(String access, String refresh, String userId) throws IOException {
+        SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (TextUtils.isEmpty(p.getString(KEY_PRIV, ""))) {
+            String[] device = genDeviceKeys();
+            if (device == null) throw new IOException("设备密钥生成失败，请重试");
+            p.edit().putString(KEY_DEVICE, device[0])
+                    .putString(KEY_PRIV, device[1])
+                    .putString(KEY_PUB, device[2]).apply();
+        }
+        if (TextUtils.isEmpty(refresh) && TextUtils.isEmpty(access)) {
+            throw new IOException("缺少登录令牌");
+        }
+        // 有 refresh 无 access：立即续期取 access
+        if (TextUtils.isEmpty(access)) {
+            if (!refreshSession()) throw new IOException("令牌刷新失败");
+            return;
+        }
+        p.edit()
+                .putString(KEY_ACCESS, access)
+                .putString(KEY_REFRESH, refresh)
+                .putString(KEY_USER, userId == null ? "" : userId)
+                .putLong(KEY_EXPIRE, System.currentTimeMillis() + 7200_000L)
+                .apply();
     }
 
     // ===== 会话存取 =====

@@ -13,6 +13,7 @@ public class NetSource {
     public static final String TYPE_WEBDAV = "webdav";
     public static final String TYPE_CLOUD189 = "cloud189";
     public static final String TYPE_ALIYUN = "aliyun";
+    public static final String TYPE_BAIDU = "baidu";
 
     public String id;         // 稳定主键（"n"+时间戳；迁移源固定 "legacy"）
     public String name;       // 显示名（"群晖"、"天翼云盘"）
@@ -44,6 +45,10 @@ public class NetSource {
 
     public boolean isAliyun() {
         return TYPE_ALIYUN.equals(type);
+    }
+
+    public boolean isBaidu() {
+        return TYPE_BAIDU.equals(type);
     }
 
     /** 是否云盘类源（非 WebDAV；后续阿里云盘等直接复用此判断） */
@@ -91,12 +96,51 @@ public class NetSource {
         return "Basic " + Base64.encodeToString(credentials.getBytes(), Base64.NO_WRAP);
     }
 
-    /** 该 URL 是否属于本源（webdav 按根前缀匹配） */
+    /** 归一化比较键：percent 解码 + host 小写 + 路径双斜杠收敛，中文/空格路径与编码后 URL 也能匹配 */
+    private static String normalizeForMatch(String url) {
+        if (url == null) return "";
+        String decoded;
+        try {
+            decoded = java.net.URLDecoder.decode(url, "UTF-8");
+        } catch (Exception e) {
+            decoded = url;
+        }
+        int schemeEnd = decoded.indexOf("://");
+        if (schemeEnd < 0) return decoded;
+        int pathStart = decoded.indexOf('/', schemeEnd + 3);
+        String authority = pathStart < 0
+                ? decoded.substring(schemeEnd + 3)
+                : decoded.substring(schemeEnd + 3, pathStart);
+        String rest = pathStart < 0 ? "" : decoded.substring(pathStart);
+        // 路径中连续斜杠收敛（host//path 双斜杠 URL 常见于部分 WebDAV 服务器 href）；
+        // 大小写仅 host 不敏感
+        return decoded.substring(0, schemeEnd + 3) + authority.toLowerCase()
+                + rest.replaceAll("/{2,}", "/");
+    }
+
+    /** 请求 URL 归一化：仅收敛路径中连续斜杠，保留原有 percent 编码（不参与匹配比较） */
+    public static String normalizeRequestUrl(String url) {
+        if (url == null) return null;
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) return url;
+        int pathStart = url.indexOf('/', schemeEnd + 3);
+        if (pathStart < 0) return url;
+        String head = url.substring(0, pathStart);
+        String rest = url.substring(pathStart).replaceAll("/{2,}", "/");
+        return head + rest;
+    }
+
+    /**
+     * 该 URL 是否属于本源（webdav 按根前缀匹配）。
+     * 列目录产出的歌曲 URL 是 percent 编码的（中文/空格等），源根 rootUrl() 是原始串，
+     * 直接 startsWith 会匹配失败 → 播放请求注不上 Basic Auth → 401 无法播放。
+     * 故两侧先归一化（解码 + host 小写 + 双斜杠收敛）再比较。
+     */
     public boolean matches(String url) {
         if (url == null) return false;
         if (isWebDav()) {
             String root = rootUrl();
-            return !root.isEmpty() && url.startsWith(root);
+            return !root.isEmpty() && normalizeForMatch(url).startsWith(normalizeForMatch(root));
         }
         return false;
     }

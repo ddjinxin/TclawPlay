@@ -43,6 +43,7 @@ public class Song {
     public static final int SOURCE_WEBDAV = 1;
     public static final int SOURCE_CLOUD189 = 5; // 天翼云盘（filePath: cloud189://fileId）
     public static final int SOURCE_ALIYUN = 6;    // 阿里云盘（filePath: aliyun://driveId/fileId）
+    public static final int SOURCE_BAIDU = 7;     // 百度网盘（filePath: baidu://f<fsid>）
     public static final int SOURCE_BILI = 2;
     public static final int SOURCE_RADIO = 3;
     public int sourceType = SOURCE_LOCAL;
@@ -84,6 +85,7 @@ public class Song {
                 return "r:" + (filePath != null ? filePath : "");
             case SOURCE_CLOUD189:
             case SOURCE_ALIYUN:
+            case SOURCE_BAIDU:
                 return "c:" + (filePath != null ? filePath : "");
             default:
                 return "x:" + (title != null ? title : "") + "|" + (artist != null ? artist : "");

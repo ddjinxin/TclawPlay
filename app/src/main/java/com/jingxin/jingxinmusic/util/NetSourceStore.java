@@ -146,6 +146,23 @@ public class NetSourceStore {
         delete("aliyun");
     }
 
+    public void ensureBaiduSource() {
+        for (NetSource s : list()) {
+            if (s.isBaidu()) return;
+        }
+        NetSource s = new NetSource();
+        s.id = "baidu";
+        s.name = "百度网盘";
+        s.type = NetSource.TYPE_BAIDU;
+        s.enabled = true;
+        upsert(s);
+    }
+
+    /** 删除百度源（退出登录时调用） */
+    public void removeBaiduSource() {
+        delete("baidu");
+    }
+
     public void setActiveId(String id) {
         if (id != null && get(id) != null) {
             prefs.edit().putString(KEY_ACTIVE, id).apply();

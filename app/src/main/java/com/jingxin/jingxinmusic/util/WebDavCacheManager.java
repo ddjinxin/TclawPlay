@@ -94,10 +94,14 @@ public class WebDavCacheManager {
                 dataSpec.uri.toString());
         if (src == null) return dataSpec; // 非云盘源（B站/电台/在线封面等）原样放行
         String auth = src.authHeader();
-        if (auth == null) return dataSpec;
-        return dataSpec.buildUpon()
-                .setHttpRequestHeaders(java.util.Collections.singletonMap("Authorization", auth))
-                .build();
+        String cleanUrl = NetSource.normalizeRequestUrl(dataSpec.uri.toString());
+        if (auth == null && cleanUrl.equals(dataSpec.uri.toString())) return dataSpec;
+        androidx.media3.datasource.DataSpec.Builder b = dataSpec.buildUpon();
+        if (!cleanUrl.equals(dataSpec.uri.toString())) b.setUri(android.net.Uri.parse(cleanUrl));
+        if (auth != null) {
+            b.setHttpRequestHeaders(java.util.Collections.singletonMap("Authorization", auth));
+        }
+        return b.build();
     }
 
     /** 缓存键工厂：统一走 cacheKeyOf（默认=URL 本身，WebDAV URL 稳定可直接做键） */

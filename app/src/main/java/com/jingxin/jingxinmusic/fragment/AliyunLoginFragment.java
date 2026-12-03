@@ -1,12 +1,11 @@
 package com.jingxin.jingxinmusic.fragment;
 
-import android.annotation.SuppressLint;
+import android.content.Context;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -24,13 +23,16 @@ import com.jingxin.jingxinmusic.util.NetSourceStore;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.view.DynamicBgView;
 
-import java.util.UUID;
+import org.json.JSONObject;
+
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 阿里云盘扫码登录页：内嵌官方 OAuth 授权页（WebView），
- * 用户 App 扫码确认后页面跳转回调 URL，截取 code 换 token。
+ * 阿里云盘扫码登录页（纯协议，无授权页）：本地渲染二维码（assets 二维码库）
+ * → 轮询 passport query.do 扫码状态 → 确认后自动换令牌完成登录。
+ * 与天翼/百度登录观感一致。
  */
 public class AliyunLoginFragment extends BaseFloatFragment {
 
@@ -39,11 +41,13 @@ public class AliyunLoginFragment extends BaseFloatFragment {
     private float sf = 1f;
     private View rootView;
     private DynamicBgView dynamicBgView;
-    private WebView webView;
+    private WebView webView;          // 仅作本地二维码画布（assets html）
     private TextView tvStatus;
     private TextView tvHint;
     private Button btnLogout;
     private ExecutorService executor;
+    /** 登录流代数：view 重建后旧流程静默终止 */
+    private final AtomicBoolean flowAlive = new AtomicBoolean(true);
 
     private boolean isGone() {
         return getContext() == null || isDetached() || isRemoving();
@@ -54,7 +58,7 @@ public class AliyunLoginFragment extends BaseFloatFragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         rootView = inflater.inflate(R.layout.fragment_aliyun_login, container, false);
-        isNightMode = requireContext().getSharedPreferences("theme", android.content.Context.MODE_PRIVATE)
+        isNightMode = requireContext().getSharedPreferences("theme", Context.MODE_PRIVATE)
                 .getBoolean("isNight", true);
         ThemeColors.init(requireContext());
         dynamicBgEnabled = (ThemeColors.getStyleIndex() == 0);
@@ -66,6 +70,7 @@ public class AliyunLoginFragment extends BaseFloatFragment {
         btnLogout = rootView.findViewById(R.id.btn_logout);
 
         applyTheme();
+        webView.setBackgroundColor(0xFFFFFFFF);
 
         ImageView btnBack = rootView.findViewById(R.id.btn_back);
         btnBack.setOnClickListener(v -> {
@@ -88,20 +93,12 @@ public class AliyunLoginFragment extends BaseFloatFragment {
         });
         registerThemeReceiver();
         refreshLoginState();
-        android.util.Log.d("AliyunLogin", "onCreateView done");
         return rootView;
     }
 
     @Override
-    public void onDetach() {
-        super.onDetach();
-        android.util.Log.d("AliyunLogin", "onDetach");
-    }
-    
-    @Override
     public void onDestroy() {
         super.onDestroy();
-        android.util.Log.d("AliyunLogin", "onDestroy");
     }
 
     @Override
@@ -110,6 +107,8 @@ public class AliyunLoginFragment extends BaseFloatFragment {
         isNightMode = isNight;
         applyTheme();
     }
+
+    private int width0, height0;
 
     private void computeScaleFactor() {
         sf = 1f;
@@ -127,12 +126,15 @@ public class AliyunLoginFragment extends BaseFloatFragment {
             height = getResources().getDisplayMetrics().heightPixels;
         }
         if (width <= 0 || height <= 0) return;
+        width0 = width;
+        height0 = height;
         float basePx = android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_SP, 16, getResources().getDisplayMetrics());
         float ratio = (width > height * 1.1f) ? 0.03f : 0.0188f;
         sf = Math.max(1f, height * ratio / basePx);
     }
 
+    /** 二维码画布：与天翼/百度统一基准 260dp × sf（布局变化自动重算） */
     private void applyScaling() {
         if (rootView == null) return;
         computeScaleFactor();
@@ -141,6 +143,20 @@ public class AliyunLoginFragment extends BaseFloatFragment {
                 (android.widget.LinearLayout.LayoutParams) topBar.getLayoutParams();
         tlp.height = Math.round(48 * getResources().getDisplayMetrics().density * sf);
         topBar.setLayoutParams(tlp);
+        float density = getResources().getDisplayMetrics().density;
+        int qr = Math.round(260 * density * sf);
+        setQrCanvas(qr);
+    }
+
+    private void setQrCanvas(int qr) {
+        android.widget.LinearLayout.LayoutParams lp =
+                (android.widget.LinearLayout.LayoutParams) webView.getLayoutParams();
+        lp.width = qr;
+        lp.height = qr;
+        lp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        webView.setLayoutParams(lp);
+        // 布局落位后按画布实测尺寸绘制
+        webView.post(this::drawQrAtCanvasSize);
     }
 
     private void applyTheme() {
@@ -175,118 +191,154 @@ public class AliyunLoginFragment extends BaseFloatFragment {
         btnLogout.setTextColor(isNightMode ? 0xFFE57373 : 0xFFE53935);
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private void setupWebView() {
-        WebSettings st = webView.getSettings();
-        st.setJavaScriptEnabled(true);
-        st.setDomStorageEnabled(true);
-        st.setUserAgentString(AliyunApi.USER_AGENT);
-        // 关键：清掉 auth.aliyundrive.com 的登录 cookie，否则授权页用旧会话无感跳回调，
-        // 表现为"闪一下就回目录页"，用户无法重新扫码
-        webView.setBackgroundColor(0xFFFFFFFF);
-        // 清 cookies（异步）：完成后再加载授权页，防止旧登录态导致无感跳回调"秒登"
-        webView.clearCache(true);
-        webView.clearHistory();
-        // 无痕三连清：Cookie + localStorage(DOM存储) + WebView 自身数据
-        android.webkit.WebStorage.getInstance().deleteAllData();
-        webView.clearFormData();
-        android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.removeSessionCookies(null);
-        String state = UUID.randomUUID().toString();
-        String url = AliyunApi.buildAuthorizeUrl(state);
-        if (url == null) {
-            tvStatus.setText("构造授权链接失败");
-            return;
-        }
-        final String target = url;
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String u = request.getUrl().toString();
-                // 截回调：https://www.aliyundrive.com/sign/callback?code=...
-                if (u.startsWith("https://www.aliyundrive.com/sign/callback")) {
-                    String code = request.getUrl().getQueryParameter("code");
-                    if (code != null && !code.isEmpty()) {
-                        exchangeCode(code);
-                        return true;
-                    }
-                }
-                return super.shouldOverrideUrlLoading(view, request);
-            }
-        });
-        android.util.Log.d("AliyunLogin", "setupWebView clear-then-load");
-        cm.removeAllCookies(value -> {
-            cm.removeAllCookies(v2 -> {   // 双保险：有些实现首个回调时机在清理前
-                cm.flush();
-                if (isGone()) return;
-                webView.post(() -> {
-                    if (isGone()) return;
-                    android.util.Log.d("AliyunLogin", "cookies cleared, loading target");
-                    webView.loadUrl(target);
-                });
-            });
-        });
-    }
-
-    /** 授权码换 token（后台线程） */
-    private void exchangeCode(String code) {
-        if (isGone()) return;
-        if (executor == null) executor = Executors.newSingleThreadExecutor();
-        tvStatus.setText("正在登录…");
-        webView.setVisibility(View.GONE);
-        executor.execute(() -> {
-            try {
-                AliyunApi api = new AliyunApi(requireContext());
-                api.loginByCode(code);
-                if (isGone()) return;
-                NetSourceStore.getInstance(requireContext()).ensureAliyunSource();
-                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-                h.post(() -> {
-                    if (isGone()) return;
-                    // 服务端可能有"免确认"授权记忆：无感完成时停留提示，让登录可见
-                    tvStatus.setText("登录成功，正在返回…");
-                    webView.setVisibility(View.GONE);
-                    Toast.makeText(requireContext(), "阿里云盘登录成功", Toast.LENGTH_SHORT).show();
-                    new android.os.Handler().postDelayed(() -> {
-                        if (isGone()) return;
-                        if (getActivity() instanceof HostActivity) requireActivity().onBackPressed();
-                    }, 1200);
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
-                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-                h.post(() -> {
-                    if (isGone()) return;
-                    tvStatus.setText("登录失败：" + msg);
-                    webView.setVisibility(View.VISIBLE);
-                    // 重新拉起授权页
-                    setupWebView();
-                });
-            }
-        });
-    }
-
     private void refreshLoginState() {
         if (isGone()) return;
         boolean has = AliyunApi.hasSession(requireContext());
-        android.util.Log.d("AliyunLogin", "refreshLoginState has=" + has);
-        webView.setVisibility(has ? View.GONE : View.VISIBLE);
         btnLogout.setVisibility(has ? View.VISIBLE : View.GONE);
+        webView.setVisibility(has ? View.GONE : View.VISIBLE);
         if (has) {
-            // 会话在但源记录可能被删过：自动补回，返回云盘页即可见
             NetSourceStore.getInstance(requireContext()).ensureAliyunSource();
-            tvStatus.setText("已登录阿里云盘");
-            tvHint.setText("已登录，返回即可在云盘页选择阿里云盘音源");
+            tvHint.setText("已登录阿里云盘");
+            tvStatus.setText("已登录，返回即可在云盘页选择阿里云盘音源");
         } else {
-            setupWebView();
+            startQrFlow();
         }
+    }
+
+    /** 纯协议扫码流程：申请码 → 本地渲染 → 轮询 → 确认完成登录 */
+    private void startQrFlow() {
+        flowAlive.set(true);
+        tvHint.setText("请用「阿里云盘」App 扫码授权登录");
+        tvStatus.setText("正在获取二维码…");
+        if (executor == null) executor = Executors.newSingleThreadExecutor();
+        executor.execute(() -> {
+            try {
+                AliyunApi api = new AliyunApi(requireContext());
+                AliyunApi.QrSession s = api.beginQrLogin();
+                if (!flowAlive.get()) return;
+                postUi(() -> renderQr(s.codeContent));
+                boolean rescanned = false;
+                while (flowAlive.get() && !s.expired()) {
+                    Thread.sleep(2500);
+                    if (!flowAlive.get()) return;
+                    JSONObject data = api.pollQrOnce(s);
+                    String st = data.optString("qrCodeStatus", "NEW");
+                    switch (st) {
+                        case "NEW":
+                            if (!rescanned) setStatus("等待扫码…（二维码 3 分钟内有效）");
+                            break;
+                        case "SCANED":
+                            rescanned = true;
+                            setStatus("已扫码，请在手机上确认");
+                            break;
+                        case "CONFIRMED": {
+                            setStatus("已确认，正在登录…");
+                            boolean ok = api.completeQrLogin(s, data);
+                            if (!flowAlive.get()) return;
+                            if (ok) {
+                                NetSourceStore.getInstance(requireContext()).ensureAliyunSource();
+                                postUi(() -> {
+                                    if (!flowAlive.get()) return;
+                                    tvStatus.setText("登录成功，正在返回…");
+                                    webView.setVisibility(View.GONE);
+                                    Toast.makeText(requireContext(), "阿里云盘登录成功",
+                                            Toast.LENGTH_SHORT).show();
+                                    new android.os.Handler().postDelayed(() -> {
+                                        if (isGone()) return;
+                                        if (getActivity() instanceof HostActivity) {
+                                            requireActivity().onBackPressed();
+                                        }
+                                    }, 1200);
+                                });
+                            } else {
+                                postUi(() -> setStatus("登录数据解析失败，请重试（详情见日志）"));
+                            }
+                            return;
+                        }
+                        case "EXPIRED":
+                        case "CANCELED":
+                            setStatus("二维码已失效，正在重新获取…");
+                            if (flowAlive.get()) postUi(this::startQrFlow);
+                            return;
+                        default:
+                            break;
+                    }
+                }
+                if (flowAlive.get()) {
+                    setStatus("二维码已过期，正在重新获取…");
+                    postUi(this::startQrFlow);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
+                postUi(() -> {
+                    if (flowAlive.get()) tvStatus.setText("登录失败：" + msg);
+                });
+            }
+        });
+    }
+
+    /** 本地二维码画布：assets 二维码库；内容存入页面变量，画布就位后统一按实测尺寸绘制 */
+    private void renderQr(String content) {
+        if (isGone()) return;
+        final String safe = content.replace("'", "\\'");
+        android.webkit.WebSettings st = webView.getSettings();
+        st.setJavaScriptEnabled(true);     // 本地二维码库需要 JS 执行
+        st.setDomStorageEnabled(false);
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                // 仅放行本地画布，拦掉其余一切跳转
+                return !"file:///android_asset/bili_qrcode.html".equals(request.getUrl().toString());
+            }
+        });
+        webView.setVisibility(View.VISIBLE);
+        applyScaling();   // 画布=260dp×sf（与天翼/百度统一）
+        webView.post(() -> {
+            if (isGone()) return;
+            webView.loadUrl("file:///android_asset/bili_qrcode.html");
+            webView.postDelayed(() -> {
+                if (isGone()) return;
+                webView.evaluateJavascript("window.qrUrl='" + safe + "'", null);
+                drawQrAtCanvasSize();
+                webView.postDelayed(AliyunLoginFragment.this::drawQrAtCanvasSize, 400);
+            }, 300);
+        });
+        setStatus("等待扫码…（二维码 3 分钟内有效）");
+    }
+
+    /** 按画布实测尺寸绘制：码/画布比例对齐天翼（240/260），CSS 像素换算 */
+    private void drawQrAtCanvasSize() {
+        if (isGone() || webView == null || webView.getVisibility() != View.VISIBLE) return;
+        int w = webView.getWidth(), h = webView.getHeight();
+        if (w <= 0 || h <= 0) {
+            webView.post(this::drawQrAtCanvasSize);
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        // 码占画布 240/260（同天翼比例）；物理→CSS 换算防溢出
+        int cssPx = Math.round(Math.min(w, h) * 240f / 260f / density);
+        cssPx = Math.max(96, cssPx);
+        webView.evaluateJavascript("if(typeof window.qrUrl!=='undefined')"
+                + "{document.getElementById('qrcode').innerHTML='';"
+                + "generateQRCode(window.qrUrl, " + cssPx + ", '#000000', '#ffffff');}", null);
+    }
+
+    private void setStatus(String text) {
+        postUi(() -> {
+            if (flowAlive.get() && !isGone()) tvStatus.setText(text);
+        });
+    }
+
+    private void postUi(Runnable r) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
     }
 
     @Override
     public void onDestroyView() {
-        android.util.Log.d("AliyunLogin", "onDestroyView");
         super.onDestroyView();
+        flowAlive.set(false);
         unregisterThemeReceiver();
         if (executor != null) {
             executor.shutdownNow();

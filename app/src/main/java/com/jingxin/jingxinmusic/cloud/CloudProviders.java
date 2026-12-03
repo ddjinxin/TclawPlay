@@ -19,6 +19,7 @@ public final class CloudProviders {
         if (source == null) return null;
         if (source.isCloud189()) return new Cloud189Provider(context, source);
         if (source.isAliyun()) return new AliyunProvider(context, source);
+        if (source.isBaidu()) return new BaiduProvider(context, source);
         if (source.isWebDav()) return new WebDavProvider(source);
         return null;
     }
@@ -46,6 +47,16 @@ public final class CloudProviders {
                 src.name = "阿里云盘";
             }
             return new AliyunProvider(context, src);
+        }
+        if (ref.startsWith(CloudRefs.SCHEME_BAIDU)) {
+            NetSource src = NetSourceStore.getInstance(context).findByType(NetSource.TYPE_BAIDU);
+            if (src == null) {
+                src = new NetSource();
+                src.id = "baidu";
+                src.type = NetSource.TYPE_BAIDU;
+                src.name = "百度网盘";
+            }
+            return new BaiduProvider(context, src);
         }
         return null;
     }

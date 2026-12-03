@@ -61,31 +61,26 @@
                 android:id="@+id/tv_hint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="请用「阿里云盘」App 扫码确认登录"
+                android:text="正在获取二维码…"
                 android:textSize="14sp"
                 android:gravity="center"
                 android:layout_marginTop="12dp" />
 
-            <!-- 授权页 -->
-            <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp">
-
-                <WebView
-                    android:id="@+id/webview_login"
-                    android:layout_width="320dp"
-                    android:layout_height="420dp"
-                    android:layout_gravity="center_horizontal"
-                    android:background="#FFFFFF" />
-            </FrameLayout>
+            <!-- 本地二维码画布（assets 渲染，尺寸由 applyScaling 控制） -->
+            <WebView
+                android:id="@+id/webview_login"
+                android:layout_width="260dp"
+                android:layout_height="260dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="12dp"
+                android:background="#FFFFFF" />
 
             <!-- 状态 -->
             <TextView
                 android:id="@+id/tv_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="正在打开授权页…"
+                android:text="正在获取二维码…"
                 android:textSize="14sp"
                 android:gravity="center"
                 android:layout_marginTop="12dp" />
@@ -107,7 +102,7 @@
                 android:id="@+id/tv_notice"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="说明：使用阿里云盘网页官方授权接口，不存储账号密码。音乐文件在资源盘时自动定位。直链有时效限制，每次播放前自动获取。第三方接口，阿里改版后可能需要更新。"
+                android:text="说明：使用阿里云盘扫码登录接口，不存储账号密码。音乐文件在资源盘时自动定位。直链有时效限制，每次播放前自动获取。第三方接口，阿里改版后可能需要更新。"
                 android:textSize="12sp"
                 android:layout_marginBottom="24dp" />
 

@@ -268,6 +268,9 @@ public class WebDavScanner {
         if (href.startsWith("http://") || href.startsWith("https://")) {
             return href;
         }
+        // 部分服务器/反代返回的 href 以多斜杠开头（//path）：拼出 host//path 双斜杠 URL，
+        // 鉴权源按前缀匹配不上会漏注 Basic Auth → 播放 401；先收敛为单斜杠
+        while (href.startsWith("//")) href = href.substring(1);
         // href是绝对路径
         if (href.startsWith("/")) {
             return baseUrl + href;

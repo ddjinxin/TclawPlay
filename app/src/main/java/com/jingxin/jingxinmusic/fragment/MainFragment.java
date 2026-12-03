@@ -46,6 +46,7 @@ import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.adapter.BrowseAdapter;
 import com.jingxin.jingxinmusic.adapter.SongAdapter;
 import com.jingxin.jingxinmusic.cloud.AliyunProvider;
+import com.jingxin.jingxinmusic.cloud.BaiduProvider;
 import com.jingxin.jingxinmusic.cloud.Cloud189Provider;
 import com.jingxin.jingxinmusic.cloud.CloudItem;
 import com.jingxin.jingxinmusic.cloud.CloudProvider;
@@ -1183,11 +1184,11 @@ public class MainFragment extends BaseFloatFragment {
         }
 
         if (activeNetSource.isAliyun()) {
+            // 会话失效不强制跳登录页（回 onResume 会循环绑架）：退回源列表
             if (!AliyunApi.hasSession(requireContext())) {
-                if (getActivity() instanceof HostActivity) {
-                    ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
-                }
                 activeNetSource = null;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
                 showNetSourceList();
                 return;
             }
@@ -1205,13 +1206,35 @@ public class MainFragment extends BaseFloatFragment {
             navigateCloudTo(url);
             return;
         }
-        if (activeNetSource.isCloud189()) {
-            // 未登录 → 直接进扫码页，登录成功后返回自动出现目录
-            if (!Cloud189Api.hasSession(requireContext())) {
-                if (getActivity() instanceof HostActivity) {
-                    ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
-                }
+        if (activeNetSource.isBaidu()) {
+            // 会话失效不强制跳登录页（回 onResume 会循环绑架）：退回源列表，用户主动点卡片时再登录
+            if (!com.jingxin.jingxinmusic.util.BaiduApi.hasSession(requireContext())) {
                 activeNetSource = null;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                showNetSourceList();
+                return;
+            }
+            NetSourceStore.getInstance(requireContext()).ensureBaiduSource();
+            restoreWebDavNavState();
+            CloudProvider provider = CloudProviders.of(requireContext(), activeNetSource);
+            String rootRef = provider != null ? provider.root() : null;
+            String url = cloudCurrentUrl != null ? cloudCurrentUrl : rootRef;
+            if (cloudCurrentUrl != null && provider != null
+                    && !provider.isUnderRoot(cloudCurrentUrl)) {
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
+                url = rootRef;
+            }
+            navigateCloudTo(url);
+            return;
+        }
+        if (activeNetSource.isCloud189()) {
+            // 会话失效不强制跳登录页（回 onResume 会循环绑架）：退回源列表
+            if (!Cloud189Api.hasSession(requireContext())) {
+                activeNetSource = null;
+                cloudCurrentUrl = null;
+                cloudNavStack.clear();
                 showNetSourceList();
                 return;
             }
@@ -1263,29 +1286,33 @@ public class MainFragment extends BaseFloatFragment {
         updateCountText();
     }
 
-    /** “＋添加源”：选择源类型（WebDAV 表单 / 天翼·阿里扫码），同款左侧统一风格弹窗 */
+    /** “＋添加源”：选择源类型，统一走 PlaylistPopupUI（与源管理页同一实现） */
     private void showAddSourceDialog() {
         final Context ctx = requireContext();
+        final boolean night = isNightMode;
         final android.widget.PopupWindow popup = new android.widget.PopupWindow();
-        float sf = playlistPopupScale(3);
-        android.widget.LinearLayout container = buildPlaylistPanelContainer(ctx, "添加网络音源", sf);
+        float sf = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.scale(ctx);
+        android.widget.LinearLayout container = com.jingxin.jingxinmusic.ui.PlaylistPopupUI
+                .container(ctx, "添加网络音源", sf, night,
+                        com.jingxin.jingxinmusic.ui.PlaylistPopupUI.titleColor(night));
         android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
-        list.addView(buildPlaylistPanelItem(ctx, "WebDAV · 群晖/坚果云/AList", false, false, sf, v -> {
-            popup.dismiss();
-            addSourcePick(0);
-        }));
-        list.addView(buildPlaylistPanelItem(ctx, "天翼云盘 · 扫码登录", false, false, sf, v -> {
-            popup.dismiss();
-            addSourcePick(1);
-        }));
-        list.addView(buildPlaylistPanelItem(ctx, "阿里云盘 · 扫码登录", false, false, sf, v -> {
-            popup.dismiss();
-            addSourcePick(2);
-        }));
-        list.addView(buildPlaylistPanelItem(ctx, "取消", false, false, sf, v -> popup.dismiss()));
-        equalizePlaylistItemWidth(list);
-        showPlaylistPanelPopup(popup, ctx, container, list, sf);
+        String[] labels = {"WebDAV · 群晖/坚果云/AList", "天翼云盘 · 扫码登录",
+                "阿里云盘 · 扫码登录", "百度网盘 · 扫码登录"};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            list.addView(com.jingxin.jingxinmusic.ui.PlaylistPopupUI.item(ctx, labels[i], sf, night,
+                    v -> {
+                        popup.dismiss();
+                        addSourcePick(idx);
+                    }));
+        }
+        list.addView(com.jingxin.jingxinmusic.ui.PlaylistPopupUI.item(ctx, "取消", sf, night,
+                v -> popup.dismiss()));
+        com.jingxin.jingxinmusic.ui.PlaylistPopupUI.equalize(list);
+        com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showListPanel(ctx, rvBrowse, popup,
+                container, list, sf, night,
+                (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.80f));
     }
 
     private void addSourcePick(int which) {
@@ -1294,8 +1321,10 @@ public class MainFragment extends BaseFloatFragment {
                 ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true);
             } else if (which == 1) {
                 ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
-            } else {
+            } else if (which == 2) {
                 ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
+            } else {
+                ((HostActivity) requireActivity()).navigateTo(new BaiduLoginFragment(), true);
             }
         }
     }
@@ -1303,6 +1332,19 @@ public class MainFragment extends BaseFloatFragment {
     /** 点源卡片：切换浏览源 */
     private void enterNetSource(NetSource s) {
         if (s == null || CloudProviders.of(requireContext(), s) == null) return;
+        // 用户主动点云盘源卡片且会话失效：这里才跳登录页（loadWebDavItems 不再强制绑架）
+        boolean needLogin = (s.isAliyun() && !AliyunApi.hasSession(requireContext()))
+                || (s.isCloud189() && !Cloud189Api.hasSession(requireContext()))
+                || (s.isBaidu() && !com.jingxin.jingxinmusic.util.BaiduApi.hasSession(requireContext()));
+        if (needLogin) {
+            if (getActivity() instanceof HostActivity) {
+                ((HostActivity) requireActivity()).navigateTo(
+                        s.isAliyun() ? new AliyunLoginFragment()
+                                : (s.isBaidu() ? new BaiduLoginFragment()
+                                : new Cloud189LoginFragment()), true);
+            }
+            return; // 不切激活源、不进目录；登录成功返回后源列表照旧
+        }
         cloudNavStack.clear();
         cloudCurrentUrl = null;
         activeNetSource = s;
@@ -2253,6 +2295,11 @@ public class MainFragment extends BaseFloatFragment {
                     src.aliyunRootDrive = driveId;
                     src.aliyunRootId = item.path;
                     src.aliyunRootName = item.name;
+                } else if (src.isBaidu()) {
+                    // 百度：rootPath 存根路径（webdav 同字段，BaiduProvider.root() 直接读）
+                    String path = com.jingxin.jingxinmusic.cloud.BaiduProvider
+                            .dirPathOfRef(item.url);
+                    src.rootPath = path != null ? path : "/";
                 } else {
                     src.c189RootId = item.path;   // path 即 folderId
                     src.c189RootName = item.name;
@@ -2271,6 +2318,9 @@ public class MainFragment extends BaseFloatFragment {
         // 恢复整个云盘
         boolean hasCustomRoot = activeNetSource.isAliyun()
                 ? (activeNetSource.aliyunRootId != null && !activeNetSource.aliyunRootId.isEmpty())
+                : activeNetSource.isBaidu()
+                ? (activeNetSource.rootPath != null && !activeNetSource.rootPath.isEmpty()
+                    && !"/".equals(activeNetSource.rootPath))
                 : (activeNetSource.c189RootId != null && !activeNetSource.c189RootId.isEmpty());
         list.addView(buildPlaylistPanelItem(ctx, hasCustomRoot
                 ? "恢复为默认" : "当前：默认根", false, !hasCustomRoot, sf, v -> {
@@ -2281,6 +2331,8 @@ public class MainFragment extends BaseFloatFragment {
                     src.aliyunRootDrive = null;
                     src.aliyunRootId = null;
                     src.aliyunRootName = null;
+                } else if (src.isBaidu()) {
+                    src.rootPath = null;
                 } else {
                     src.c189RootId = null;
                     src.c189RootName = null;
@@ -2290,6 +2342,7 @@ public class MainFragment extends BaseFloatFragment {
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
                 if (src.isAliyun()) AliyunProvider.clearLabels();
+                else if (src.isBaidu()) BaiduProvider.clearLabels();
                 else Cloud189Provider.clearLabels();
                 clearCloud189NavState();
                 android.widget.Toast.makeText(ctx, "已恢复为默认根", android.widget.Toast.LENGTH_SHORT).show();

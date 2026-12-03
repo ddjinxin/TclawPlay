@@ -1,6 +1,7 @@
 package com.jingxin.jingxinmusic.fragment;
 
 import android.graphics.drawable.GradientDrawable;
+import android.content.Context;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -65,7 +66,7 @@ public class NetSourceManageFragment extends BaseFloatFragment {
 
         Button btnAdd = rootView.findViewById(R.id.btn_add_source);
         btnAdd.setOnClickListener(v -> {
-            // 悬浮态 AlertDialog 归属已 stopped 的主 Activity 不可见：直接默认进 WebDAV 表单
+            // 悬浮态弹窗要锚定悬浮窗宿主：直接默认进 WebDAV 表单
             // （天翼源在登录页/云盘根层还有入口，不损失可达性）
             if (com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating()) {
                 if (getActivity() instanceof HostActivity) {
@@ -73,22 +74,38 @@ public class NetSourceManageFragment extends BaseFloatFragment {
                 }
                 return;
             }
-            String[] items = {"WebDAV（群晖/坚果云/AList 等）", "天翼云盘（扫码登录）", "阿里云盘（扫码登录）"};
-            new android.app.AlertDialog.Builder(requireContext())
-                    .setTitle("添加网络音源")
-                    .setItems(items, (d, which) -> {
-                        if (getActivity() instanceof HostActivity) {
-                            if (which == 0) {
-                                ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true);
-                            } else if (which == 1) {
-                                ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true);
-                            } else {
-                                ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true);
-                            }
-                        }
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
+            // 统一左侧弹窗（PlaylistPopupUI）：与云盘页「添加源」同款
+            final Context ctx = requireContext();
+            final boolean night = isNightMode;
+            final android.widget.PopupWindow popup = new android.widget.PopupWindow();
+            float sf = com.jingxin.jingxinmusic.ui.PlaylistPopupUI.scale(ctx);
+            android.widget.LinearLayout panel = com.jingxin.jingxinmusic.ui.PlaylistPopupUI
+                    .container(ctx, "添加网络音源", sf, night,
+                            com.jingxin.jingxinmusic.ui.PlaylistPopupUI.titleColor(night));
+            android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
+            list.setOrientation(LinearLayout.VERTICAL);
+            Runnable[] picks = {
+                    () -> ((HostActivity) requireActivity()).navigateTo(new NetSourceSettingsFragment(), true),
+                    () -> ((HostActivity) requireActivity()).navigateTo(new Cloud189LoginFragment(), true),
+                    () -> ((HostActivity) requireActivity()).navigateTo(new AliyunLoginFragment(), true),
+                    () -> ((HostActivity) requireActivity()).navigateTo(new BaiduLoginFragment(), true)
+            };
+            String[] labels = {"WebDAV · 群晖/坚果云/AList", "天翼云盘 · 扫码登录",
+                    "阿里云盘 · 扫码登录", "百度网盘 · 扫码登录"};
+            for (int i = 0; i < labels.length; i++) {
+                final int idx = i;
+                list.addView(com.jingxin.jingxinmusic.ui.PlaylistPopupUI.item(ctx, labels[i], sf, night,
+                        v2 -> {
+                            popup.dismiss();
+                            if (getActivity() instanceof HostActivity) picks[idx].run();
+                        }));
+            }
+            list.addView(com.jingxin.jingxinmusic.ui.PlaylistPopupUI.item(ctx, "取消", sf, night,
+                    v2 -> popup.dismiss()));
+            com.jingxin.jingxinmusic.ui.PlaylistPopupUI.equalize(list);
+            com.jingxin.jingxinmusic.ui.PlaylistPopupUI.showListPanel(ctx, rootView, popup,
+                    panel, list, sf, night,
+                    (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.80f));
         });
 
         Button btnExport = rootView.findViewById(R.id.btn_export);
@@ -192,7 +209,7 @@ public class NetSourceManageFragment extends BaseFloatFragment {
         lp.bottomMargin = dp(10);
         row.setLayoutParams(lp);
 
-        // 第一行：名称 + 类型 + 状态
+        // 第一行：名称 + 右侧操作（编辑/重新扫码、删除）
         LinearLayout head = new LinearLayout(requireContext());
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -202,33 +219,16 @@ public class NetSourceManageFragment extends BaseFloatFragment {
         tvName.setTextSize(17);
         tvName.setTextColor(textPrimary);
         tvName.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvName.setSingleLine(true);
+        tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvName.setLayoutParams(nameLp);
         head.addView(tvName);
 
-        TextView tvBadge = new TextView(requireContext());
-        tvBadge.setTextSize(12);
-        tvBadge.setTextColor(textSecondary);
-        String badge = s.isWebDav() ? "WebDAV" : (s.isAliyun() ? "阿里云盘" : "天翼云盘");
-        tvBadge.setText(badge);
-        head.addView(tvBadge);
-        row.addView(head);
-
-        // 第二行：地址摘要
-        TextView tvUrl = new TextView(requireContext());
-        String url = s.isWebDav() ? s.rootUrl() : "";
-        tvUrl.setTextSize(13);
-        tvUrl.setTextColor(textSecondary);
-        tvUrl.setSingleLine(true);
-        tvUrl.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        tvUrl.setText(url);
-        row.addView(tvUrl);
-
-        // 第三行：操作
         LinearLayout ops = new LinearLayout(requireContext());
         ops.setOrientation(LinearLayout.HORIZONTAL);
-        ops.setGravity(android.view.Gravity.END);
+        ops.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         // 云盘源无 WebDAV 表单字段可编辑（会话由扫码管理），不显示编辑按钮
         if (s.isWebDav()) {
@@ -252,10 +252,14 @@ public class NetSourceManageFragment extends BaseFloatFragment {
                 } else if (s.isCloud189()) {
                     com.jingxin.jingxinmusic.util.Cloud189Api.clearSession(requireContext());
                     com.jingxin.jingxinmusic.util.Cloud189Api.invalidateUrlCache();
+                } else if (s.isBaidu()) {
+                    com.jingxin.jingxinmusic.util.BaiduApi.clearSession(requireContext());
                 }
                 if (getActivity() instanceof HostActivity) {
                     ((HostActivity) requireActivity()).navigateTo(
-                            s.isAliyun() ? new AliyunLoginFragment() : new Cloud189LoginFragment(), true);
+                            s.isAliyun() ? new AliyunLoginFragment()
+                                    : (s.isBaidu() ? new BaiduLoginFragment()
+                                    : new Cloud189LoginFragment()), true);
                 }
             });
             ops.addView(btnRelogin);
@@ -265,7 +269,19 @@ public class NetSourceManageFragment extends BaseFloatFragment {
         btnDelete.setOnClickListener(v -> confirmDelete(s));
         ops.addView(btnDelete);
 
-        row.addView(ops);
+        head.addView(ops);
+        row.addView(head);
+
+        // 第二行：地址摘要（WebDAV 显示根地址）
+        TextView tvUrl = new TextView(requireContext());
+        String url = s.isWebDav() ? s.rootUrl() : "";
+        tvUrl.setTextSize(13);
+        tvUrl.setTextColor(textSecondary);
+        tvUrl.setSingleLine(true);
+        tvUrl.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        tvUrl.setText(url);
+        if (url == null || url.isEmpty()) tvUrl.setVisibility(View.GONE);
+        row.addView(tvUrl);
         return row;
     }
 
@@ -301,6 +317,8 @@ public class NetSourceManageFragment extends BaseFloatFragment {
                         com.jingxin.jingxinmusic.util.Cloud189Api.invalidateUrlCache();
                     } else if (s.isAliyun()) {
                         com.jingxin.jingxinmusic.util.AliyunApi.clearSession(requireContext());
+                    } else if (s.isBaidu()) {
+                        com.jingxin.jingxinmusic.util.BaiduApi.clearSession(requireContext());
                     }
                     NetSourceStore.getInstance(requireContext()).delete(s.id);
                     rebuildList();
