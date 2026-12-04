@@ -367,6 +367,39 @@ michael007js，无明确许可声明，特此注明出处并致谢）。
 
 <!--EN-->
 
+## 📢 Latest Version (v1.0.9.8)
+
+### v1.0.9.8 (2026-12)
+#### New Features
+
+- **CTYun Cloud Drive built-in (brand new)** — QR-code login, full directory browsing/play/playlist/favorites/cover pipeline, directory covers fetched serially with rate limiting + online retry
+- **Aliyun Drive integration** — OAuth QR login (pure-Java secp256k1 device signing), resource-drive-first resolution, direct-link light cache; root layer merges My Drive / Resource Library / Backup when no root is set
+- **Baidu Netdisk integration** — official open-platform OAuth device-code QR login, directory listing and direct-link playback, QR-only login page
+- **Source management page rebuilt** — edit / re-scan / delete buttons sit directly on the name row, type badges hidden
+
+#### Fixes & Improvements
+
+- Cloud-drive path-bar fix: directory-name cache now persisted, restored navigation no longer shows numeric IDs after cold start (CTYun / Aliyun / Baidu all fixed)
+- Cover carousel end-loop backfill; carousel cover default used as last resort only, three-tier hits go straight to screen
+- Floating-window spectrum style and lyric colors follow player-page settings
+- Leco floating-state popups re-anchored to the floating-window host with size clamped to the floating area; low-res cover cache auto-upgraded; app icon replaced
+
+### v1.0.9.7 (2026-11)
+#### New Features
+
+- **Playlists (brand new)** — favorites / custom playlist management (create, rename, delete, search filter, track reordering and removal), long-press a song to add to a playlist, long-press the last directory to create or join a playlist
+- **Unified player-page popup system** — shared PlaylistPopupUI component with adaptive font/size, long-press the history key to open the play queue
+- **History key dual tabs** — "Now Playing / History" merged into a dual-tab popup
+- **Four radio experience schemes** — quality tier badges, start-delay red/green light, smart speed test + reorder on entering a directory, per-station loudness normalization
+- **Radio directory rebuilt** — mainland China (TOP100 by province) + Hong Kong / Macau / Taiwan (HK 30 / TW 15 / MO 5 quota) second-level directories, 30-minute cache
+- **Artist fallback extraction on play** — embedded tags → filename parsing, invalid artist shown blank
+- **Word-level LRC karaoke lyrics**
+- **Gradient columnar spectrum geometry tuned** — 15px columns, 10px gaps, column count adapts to width
+
+#### Fixes & Improvements
+
+- Various fixes and improvements
+
 ## 📢 Latest Version (v1.0.9.4)
 
 ### v1.0.9.4 (2026-11)
@@ -1125,6 +1158,39 @@ Wave Ring) are ported from
 (by michael007js, no explicit license notice; attributed here with thanks).
 
 ---
+
+## 📢 Latest Version (v1.0.9.8)
+
+### v1.0.9.8 (2026-12)
+#### New Features
+
+- **CTYun Cloud Drive built-in (brand new)** — QR-code login, full directory browsing/play/playlist/favorites/cover pipeline, directory covers fetched serially with rate limiting + online retry
+- **Aliyun Drive integration** — OAuth QR login (pure-Java secp256k1 device signing), resource-drive-first resolution, direct-link light cache; root layer merges My Drive / Resource Library / Backup when no root is set
+- **Baidu Netdisk integration** — official open-platform OAuth device-code QR login, directory listing and direct-link playback, QR-only login page
+- **Source management page rebuilt** — edit / re-scan / delete buttons sit directly on the name row, type badges hidden
+
+#### Fixes & Improvements
+
+- Cloud-drive path-bar fix: directory-name cache now persisted, restored navigation no longer shows numeric IDs after cold start (CTYun / Aliyun / Baidu all fixed)
+- Cover carousel end-loop backfill; carousel cover default used as last resort only, three-tier hits go straight to screen
+- Floating-window spectrum style and lyric colors follow player-page settings
+- Leco floating-state popups re-anchored to the floating-window host with size clamped to the floating area; low-res cover cache auto-upgraded; app icon replaced
+
+### v1.0.9.7 (2026-11)
+#### New Features
+
+- **Playlists (brand new)** — favorites / custom playlist management (create, rename, delete, search filter, track reordering and removal), long-press a song to add to a playlist, long-press the last directory to create or join a playlist
+- **Unified player-page popup system** — shared PlaylistPopupUI component with adaptive font/size, long-press the history key to open the play queue
+- **History key dual tabs** — "Now Playing / History" merged into a dual-tab popup
+- **Four radio experience schemes** — quality tier badges, start-delay red/green light, smart speed test + reorder on entering a directory, per-station loudness normalization
+- **Radio directory rebuilt** — mainland China (TOP100 by province) + Hong Kong / Macau / Taiwan (HK 30 / TW 15 / MO 5 quota) second-level directories, 30-minute cache
+- **Artist fallback extraction on play** — embedded tags → filename parsing, invalid artist shown blank
+- **Word-level LRC karaoke lyrics**
+- **Gradient columnar spectrum geometry tuned** — 15px columns, 10px gaps, column count adapts to width
+
+#### Fixes & Improvements
+
+- Various fixes and improvements
 
 ## 📢 Latest Version (v1.0.9.4)
 
