@@ -1,6 +1,7 @@
 package com.jingxin.jingxinmusic.cloud;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import com.jingxin.jingxinmusic.model.NetSource;
 import com.jingxin.jingxinmusic.util.BaiduApi;
@@ -21,6 +22,9 @@ public class BaiduProvider implements CloudProvider {
 
     /** 目录名缓存：baidu://d<编码路径> → 目录名（路径栏显示用） */
     private static final Map<String, String> LABELS = new ConcurrentHashMap<>();
+
+    /** 目录名持久化（进程被杀后冷启动恢复路径栏用） */
+    private static final String LABELS_PREFS = "baidu_labels";
 
     private final Context context;
     private final NetSource source;
@@ -84,9 +88,18 @@ public class BaiduProvider implements CloudProvider {
         for (BaiduApi.DavItem di : items) {
             out.add(new CloudItem(di.name, di.path, di.url, di.isDirectory,
                     di.size, di.modified, ""));
-            if (di.isDirectory && di.url != null) LABELS.put(di.url, di.name);
+            if (di.isDirectory && di.url != null) {
+                LABELS.put(di.url, di.name);
+                putLabel(di.url, di.name);
+            }
         }
         return out;
+    }
+
+    /** 目录名落盘（apply 异步，listDir 后台线程安全） */
+    private void putLabel(String ref, String name) {
+        context.getSharedPreferences(LABELS_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(ref, name).apply();
     }
 
     @Override
@@ -112,8 +125,17 @@ public class BaiduProvider implements CloudProvider {
         return ref != null ? LABELS.get(ref) : null;
     }
 
-    /** 换根/登出时清缓存 */
-    public static void clearLabels() {
+    @Override
+    public void restoreLabels() {
+        SharedPreferences prefs = context.getSharedPreferences(LABELS_PREFS, Context.MODE_PRIVATE);
+        for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            LABELS.putIfAbsent(e.getKey(), (String) e.getValue());
+        }
+    }
+
+    /** 换根/登出时清缓存（内存 + 持久化） */
+    public static void clearLabels(Context ctx) {
         LABELS.clear();
+        ctx.getSharedPreferences(LABELS_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 }

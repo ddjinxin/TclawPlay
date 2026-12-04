@@ -38,4 +38,10 @@ public interface CloudProvider {
 
     /** 引用对应的目录名；未知返回 null */
     String nameOf(String ref);
+
+    /**
+     * 恢复持久化的目录名缓存（冷启动后路径栏名称可用）。
+     * 云盘源实现为从 SharedPreferences 灌回内存；webdav 名字可从 URL 解析，无需实现。
+     */
+    default void restoreLabels() {}
 }

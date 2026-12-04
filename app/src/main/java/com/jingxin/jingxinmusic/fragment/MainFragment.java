@@ -1360,15 +1360,18 @@ public class MainFragment extends BaseFloatFragment {
         saveWebDavNavState();
         final int token = ++cloudNavToken;
 
+        final CloudProvider provider = activeNetSource != null
+                ? CloudProviders.of(requireContext(), activeNetSource) : null;
+        final boolean isCloud = provider != null && activeNetSource.isCloudDrive();
+        // 冷启动恢复导航后先灌回持久化的目录名缓存，路径栏首显即为名称（而非数字）
+        if (isCloud) provider.restoreLabels();
+
         pathBar.setVisibility(View.VISIBLE);
         btnWebDavSettings.setVisibility(View.VISIBLE);
         btnBiliSettings.setVisibility(View.GONE);
         String displayPath = extractCloudDisplayPath(url);
         String prefix = activeNetSource != null ? activeNetSource.name : "";
         tvBrowsePath.setText("/ " + prefix + (displayPath.isEmpty() ? "" : " / " + displayPath));
-        final CloudProvider provider = activeNetSource != null
-                ? CloudProviders.of(requireContext(), activeNetSource) : null;
-        final boolean isCloud = provider != null && activeNetSource.isCloudDrive();
         // 云盘：引用只有 folderId，名字在列表返回后才知 —— 先按栈缓存拼，列表回来后再修正
         if (isCloud) {
             String pending = buildCloudPathLabel(url);
@@ -2308,7 +2311,9 @@ public class MainFragment extends BaseFloatFragment {
                 activeNetSource = src;
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
-                Cloud189Provider.clearLabels();
+                if (src.isAliyun()) AliyunProvider.clearLabels(ctx);
+                else if (src.isBaidu()) BaiduProvider.clearLabels(ctx);
+                else Cloud189Provider.clearLabels(ctx);
                 // 关键：连同持久化导航一起清，否则 loadWebDavItems 的 restore 会把旧 -11 层级恢复回来
                 clearCloud189NavState();
                 android.widget.Toast.makeText(ctx, "已设为根目录：" + item.name, android.widget.Toast.LENGTH_SHORT).show();
@@ -2341,9 +2346,9 @@ public class MainFragment extends BaseFloatFragment {
                 activeNetSource = src;
                 cloudCurrentUrl = null;
                 cloudNavStack.clear();
-                if (src.isAliyun()) AliyunProvider.clearLabels();
-                else if (src.isBaidu()) BaiduProvider.clearLabels();
-                else Cloud189Provider.clearLabels();
+                if (src.isAliyun()) AliyunProvider.clearLabels(ctx);
+                else if (src.isBaidu()) BaiduProvider.clearLabels(ctx);
+                else Cloud189Provider.clearLabels(ctx);
                 clearCloud189NavState();
                 android.widget.Toast.makeText(ctx, "已恢复为默认根", android.widget.Toast.LENGTH_SHORT).show();
                 loadWebDavItems();
