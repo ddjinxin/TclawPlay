@@ -42,7 +42,7 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
     private final ExecutorService executor;
     private RecyclerView recyclerView;
 
-    /** 无限循环：adapter 位置基数（对齐列表长度，实时位置 = base + 真实索引） */
+    /** 无限循环位置基数：真实位置向右平移一个大数并取整到列表长度的倍数 */
     private static final int LOOP_BASE = 100000;
     private int loopBase = LOOP_BASE;
     private int loopVersion = 0;
@@ -81,6 +81,14 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
 
     /** 封面项布局尺寸（px），由画廊几何决定 */
     private int itemSize = 0;
+    /** 整个封面项的布局高度：封面 + 缝隙 + 倒影 */
+    private int itemHeight = 0;
+    /** 倒影绘制高度 */
+    private int reflectionHeight = 0;
+    /** 倒影相对封面高度的比例 */
+    private static final float REFLECTION_RATIO = 0.30f;
+    /** 封面与倒影之间的缝隙（dp） */
+    private static final int REFLECTION_GAP_DP = 2;
     /** 封面解码请求尺寸（px），不小于 400 保证清晰度 */
     private int reqSize = 400;
 
@@ -221,11 +229,36 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
         }
     }
 
+    /** 当前封面项布局宽度（px），供轨道布局询问 */
+    public int getItemSize() {
+        return itemSize > 0 ? itemSize : reqSize;
+    }
+
+    /** 当前封面项布局高度：封面 + 缝隙 + 倒影，供轨道布局询问 */
+    public int getItemHeight() {
+        if (itemHeight > 0) return itemHeight;
+        int size = getItemSize();
+        return size + gapPx() + Math.round(size * REFLECTION_RATIO);
+    }
+
+    /** 倒影绘制高度（px），不含缝隙 */
+    public int getReflectionHeight() {
+        return reflectionHeight > 0 ? reflectionHeight : Math.round(getItemSize() * REFLECTION_RATIO);
+    }
+
+    private int gapPx() {
+        return Math.round(REFLECTION_GAP_DP * context.getResources().getDisplayMetrics().density);
+    }
+
     /** 设置封面项布局尺寸（px）；解码请求尺寸同步取 max(400, itemSize) */
     public void setRequestSize(int px) {
         int size = Math.max(1, px);
-        if (size == itemSize) return;
+        int refl = Math.round(size * REFLECTION_RATIO);
+        int total = size + gapPx() + refl;
+        if (size == itemSize && total == itemHeight) return;
         itemSize = size;
+        reflectionHeight = refl;
+        itemHeight = total;
         reqSize = Math.max(400, size);
         notifyDataSetChanged();
     }
@@ -317,24 +350,15 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
     @Override
     public GalleryHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(context).inflate(R.layout.item_gallery_cover, parent, false);
-        // 画廊 LayoutManager 按子项固定尺寸排布，item 宽高 = 封面尺寸
-        int size = itemSize > 0 ? itemSize : reqSize;
-        view.getLayoutParams().width = size;
-        view.getLayoutParams().height = size;
-        return new GalleryHolder(view);
+        GalleryHolder holder = new GalleryHolder(view);
+        holder.applyMetrics(getItemSize(), getItemHeight(), getReflectionHeight(), cornerPx());
+        return holder;
     }
 
     @Override
     public void onBindViewHolder(@NonNull GalleryHolder holder, int position) {
         if (playlist.isEmpty()) return;
-        View item = holder.itemView;
-        int size = itemSize > 0 ? itemSize : reqSize;
-        ViewGroup.LayoutParams lp = item.getLayoutParams();
-        if (lp != null && (lp.width != size || lp.height != size)) {
-            lp.width = size;
-            lp.height = size;
-            item.setLayoutParams(lp);
-        }
+        holder.applyMetrics(getItemSize(), getItemHeight(), getReflectionHeight(), cornerPx());
         int real = toRealPosition(position);
         Song song = playlist.get(real);
         holder.bind(song, real == currentIndex, position);
@@ -356,15 +380,18 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
         }
         if (cached != null) {
             holder.coverView.setImageBitmap(cached);
+            holder.reflectionView.setCover(cached);
             return;
         }
-        // 未命中：先设占位，异步加载
+        // 未命中：先设占位，异步加载（倒影同步清空，避免显示上一首的残影）
         holder.coverView.setImageResource(R.drawable.ic_music_icon);
+        holder.reflectionView.setCover(null);
         requestCover(song, key, new CoverLoader.CoverCallback() {
             @Override
             public void onCoverLoaded(Bitmap bitmap) {
                 if (holder.getAdapterPosition() == position) {
                     holder.coverView.setImageBitmap(bitmap);
+                    holder.reflectionView.setCover(bitmap);
                 }
             }
 
@@ -418,12 +445,23 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
         return Song.toFileName(song.title, song.artist);
     }
 
+    /** 封面圆角半径（与 bg_gallery_cover 的 10dp 一致） */
+    private float cornerPx() {
+        return 10f * context.getResources().getDisplayMetrics().density;
+    }
+
     static class GalleryHolder extends RecyclerView.ViewHolder {
         final ImageView coverView;
+        final CoverReflectionView reflectionView;
 
         GalleryHolder(@NonNull View itemView) {
             super(itemView);
             coverView = itemView.findViewById(R.id.gallery_cover);
+            reflectionView = itemView.findViewById(R.id.gallery_cover_reflection);
+            // android:clipToOutline 是 API 31 才有的 XML 属性，低版本（如车机 8.1）会被忽略；
+            // 这里用 API 21 起就有的方法开启，圆角轮廓由背景 shape 提供
+            coverView.setClipToOutline(true);
+            reflectionView.setCornerRadius(10f * itemView.getResources().getDisplayMetrics().density);
             itemView.setOnClickListener(v -> {
                 int pos = getAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) {
@@ -433,6 +471,29 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
                     }
                 }
             });
+        }
+
+        /** 应用封面宽、项总高、倒影高与圆角：封面占顶部正方形，倒影贴底 */
+        void applyMetrics(int width, int totalHeight, int reflectionH, float corner) {
+            ViewGroup.LayoutParams lp = itemView.getLayoutParams();
+            if (lp != null && (lp.width != width || lp.height != totalHeight)) {
+                lp.width = width;
+                lp.height = totalHeight;
+                itemView.setLayoutParams(lp);
+            }
+            ViewGroup.LayoutParams clp = coverView.getLayoutParams();
+            if (clp != null && (clp.width != width || clp.height != width)) {
+                clp.width = width;
+                clp.height = width;
+                coverView.setLayoutParams(clp);
+            }
+            ViewGroup.LayoutParams rlp = reflectionView.getLayoutParams();
+            if (rlp != null && (rlp.width != width || rlp.height != reflectionH)) {
+                rlp.width = width;
+                rlp.height = reflectionH;
+                reflectionView.setLayoutParams(rlp);
+            }
+            reflectionView.setCornerRadius(corner);
         }
 
         void bind(Song song, boolean isCurrent, int position) {

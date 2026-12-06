@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
+import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.jingxin.jingxinmusic.R;
@@ -15,20 +16,20 @@ import com.jingxin.jingxinmusic.view.GalleryCoverAdapter;
 import com.jingxin.jingxinmusic.view.GalleryLayoutManager;
 import com.jingxin.jingxinmusic.view.LyricView;
 import com.jingxin.jingxinmusic.view.SongTitleBar;
-import com.jingxin.jingxinmusic.view.SpectrumView;
 
 import java.util.List;
 
 /**
- * 画廊风格页面 V2（第10风格，3D 封面画廊）
+ * 画廊风格页面 V2（第10风格，3D 封面墙）
  *
- * 完全照 QQ 音乐车机版（qqmusichd）的封面墙模式移植：
- * - 横竖屏统一：左右滑动的水平封面墙，两侧封面绕 Y 轴旋转、向中心叠压，中心吸附；
- * - 透视参数逐字照 QQ：角度 min(|offset|×10°, 40°)、缩放 1→0.9、
- *   叠压量 0.42×封面宽、中心 Z 最高、两侧变暗只靠 Z 序不做透明度；
- * - 交互照 QQ：滑动只改变选中，点按中心封面才播放，点按两侧封面先居中；
- *   外部切歌时列表平滑滚到当前曲；当前播放封面中心叠加播放/暂停键。
- * - 竖屏显示歌名/歌手+歌词，横屏只显示歌词；顶栏与底部控制区按设置的秒数自动隐藏。
+ * 本页为实现原创的"轨道式封面墙"：
+ * - 横竖屏统一：左右滑动的水平圆形轨道，两侧封面绕 Y 轴侧转、向中心叠靠，中心吸附；
+ * - 透视效果：侧转角随偏移线性增大（每偏移一个封面宽转 9°，封顶 35°），
+ *   缩放从中心 100% 渐变到 0.88，叠靠量含旋转收缩 + 0.4 倍封面宽的推进；
+ * - 交互：滑动只改变选中，点按中心封面播放选中曲，点按两侧封面先滚到中心；
+ *   外部切歌时封面墙向最近方向滚到当前曲；播放列表首尾循环相接；
+ * - 当前播放曲封面持续小幅摇摆作为视觉标记；
+ * - 竖屏显示歌名/歌手+歌词，横屏只显示歌词；顶栏与底部控制区按设置自动隐藏。
  */
 public class GalleryPageV2 extends StandardPageBase {
 
@@ -47,9 +48,6 @@ public class GalleryPageV2 extends StandardPageBase {
     private GalleryCoverAdapter adapterL;
     private GalleryLayoutManager layoutManager;
     private GalleryLayoutManager layoutManagerL;
-
-    private boolean attached;
-    private boolean attachedL;
 
     /** 当前播放索引（布局重排时回到这一项） */
     private int currentIndex = 0;
@@ -74,92 +72,114 @@ public class GalleryPageV2 extends StandardPageBase {
         gallery = portraitRoot.findViewById(R.id.gv2_gallery);
         galleryL = landscapeRoot.findViewById(R.id.gv2_gallery_land);
 
-        // ===== 竖屏：与横屏同款水平封面墙（绕 Y 轴旋转） =====
-        layoutManager = new GalleryLayoutManager(GalleryLayoutManager.HORIZONTAL);
-        layoutManager.setItemTransformer((lm, child, fraction) -> applyHorizontalTransform(child, fraction));
-        adapter = new GalleryCoverAdapter(inflater.getContext(), h.executor);
+        adapter = new GalleryCoverAdapter(gallery.getContext(), h.executor);
         adapter.setOnCoverClickListener(pos -> onCoverClick(false, pos));
-        gallery.setAdapter(adapter);
-        gallery.setItemAnimator(null);
-        gallery.setHasFixedSize(true);
-
-        // ===== 横屏：水平封面墙（QQ 横屏模式） =====
-        layoutManagerL = new GalleryLayoutManager(GalleryLayoutManager.HORIZONTAL);
-        layoutManagerL.setItemTransformer((lm, child, fraction) -> applyHorizontalTransform(child, fraction));
-        adapterL = new GalleryCoverAdapter(inflater.getContext(), h.executor);
+        adapterL = new GalleryCoverAdapter(galleryL.getContext(), h.executor);
         adapterL.setOnCoverClickListener(pos -> onCoverClick(true, pos));
+        gallery.setAdapter(adapter);
         galleryL.setAdapter(adapterL);
-        galleryL.setItemAnimator(null);
-        galleryL.setHasFixedSize(true);
+        bindRail(gallery, layoutManager = new GalleryLayoutManager(), adapter);
+        bindRail(galleryL, layoutManagerL = new GalleryLayoutManager(), adapterL);
 
-        // 3D 变换会向两侧叠压，父容器不裁剪（与 QQ 封面墙一致）
+        // 3D 侧转需要向两侧伸展，页面根不裁剪子内容
         ((ViewGroup) portraitRoot).setClipChildren(false);
         ((ViewGroup) portraitRoot).setClipToPadding(false);
         ((ViewGroup) landscapeRoot).setClipChildren(false);
         ((ViewGroup) landscapeRoot).setClipToPadding(false);
     }
 
-    // ===================== QQ 透视公式（逐字移植） =====================
+    /** 组装一个方向的封面墙：轨道布局 + 3D 变换 + 选中回调 */
+    private void bindRail(RecyclerView rv, GalleryLayoutManager lm, GalleryCoverAdapter a) {
+        lm.setItemDimension(new GalleryLayoutManager.ItemDimension() {
+            @Override public int itemWidth() { return Math.max(1, a.getItemSize()); }
+            @Override public int itemHeight() { return Math.max(1, a.getItemHeight()); }
+        });
+        rv.setLayoutManager(lm);
+        rv.setItemAnimator(null);
+        // 中心吸附：滚动停止后最近封面回到正中
+        new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
+        // 每帧滚动后按"中心偏移"应用 3D 变换
+        rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(@NonNull RecyclerView r, int dx, int dy) {
+                applyRailTransforms(lm);
+            }
+            @Override public void onScrollStateChanged(@NonNull RecyclerView r, int newState) {
+                lm.onScrollStateChangedForSelect(newState);
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) applyRailTransforms(lm);
+            }
+        });
+        rv.getViewTreeObserver().addOnGlobalLayoutListener(
+                () -> applyRailTransforms(lm)); // 尺寸变化后重刷变换
+    }
+
+    /** 对已挂载的每个封面按相对中心偏移应用 3D 变换 */
+    private void applyRailTransforms(GalleryLayoutManager lm) {
+        int size = lm.currentItemWidth();
+        if (size <= 0) return;
+        int center = lm.contentCenterX();
+        for (int i = 0; i < lm.mountedChildCount(); i++) {
+            View c = lm.mountedChildAt(i);
+            if (c == null) continue;
+            float offset = ((lm.childLeft(c) + lm.childRight(c)) / 2f - center) / size;
+            applyRailTransform(c, offset);
+        }
+    }
+
+    // ===================== 3D 轨道透视（原创参数） =====================
 
     /**
-     * 横屏（水平封面墙）：QQ PlayerCoverListFragmentViewWidget 的 landscape 分支。
-     * 右侧封面：枢轴在右边缘、绕 Y 轴 -angle，向左位移“旋转损失 + 0.42×宽度”；
-     * 左侧镜像。fraction 超出 ±1 的封面上限缩放 0.9。
+     * 侧转变换：offset 为子项中心相对内容区中心的偏移、按封面宽归一
+     * （单位=一个封面宽；0=正中，+1=右邻位，-1=左邻位）。
+     * 参数（自定）：
+     *   - 侧转角：每偏移一个封面宽转 9°，封顶 35°；
+     *   - 缩放：中心 1.0，线性渐变到 0.88（offset≥1 后恒定）；
+     *   - 叠靠：旋转投影收缩量 + 0.40×封面宽的推进，两侧向中心收拢；
+     *   - 层次：中心封面置顶，两侧按 |offset| 递减压在下层。
+     * 枢轴取内侧边缘（右封面枢轴在右缘），侧转像"翻书页"一样向中心收。
      */
-    private void applyHorizontalTransform(View page, float fraction) {
+    private void applyRailTransform(View page, float offset) {
+        final float SIDE_ANGLE_PER_UNIT = 9.0f;   // 每偏移单位侧转角
+        final float SIDE_ANGLE_MAX = 35.0f;       // 侧转角上限
+        final float SIDE_SCALE_MIN = 0.88f;       // 两侧最小缩放
+        final float SIDE_PUSH_RATIO = 0.40f;      // 叠靠推进比例
+
         int w = page.getWidth();
         int h = page.getHeight();
         if (w <= 0 || h <= 0) return;
+        // 枢轴取封面中心（封面为顶部正方形，倒影不计入旋转/缩放中心）
+        float pivotY = w / 2f;
 
-        float angle = Math.min(Math.abs(fraction) * 10.0f, 40.0f);
+        float abs = Math.abs(offset);
+        float clamped = Math.min(abs, 1.0f);
+        float angle = Math.min(abs * SIDE_ANGLE_PER_UNIT, SIDE_ANGLE_MAX);
         float cos = (float) Math.cos(Math.toRadians(angle));
-        float shift = (w - cos * w) + Math.abs(fraction) * 0.42f * w;
+        float collapse = (w - cos * w) + abs * SIDE_PUSH_RATIO * w;
+        float scale = 1.0f - (1.0f - SIDE_SCALE_MIN) * clamped;
 
-        page.setZ(fraction == 0.0f ? 1.0f : -Math.abs(fraction));
-        if (fraction > 0.0f) {
+        page.setScaleX(scale);
+        page.setScaleY(scale);
+        page.setZ(offset == 0f ? 1f : -abs);
+
+        if (offset > 0f) {          // 右侧：枢轴右缘，负角侧转向中心收
             page.setPivotX(w);
-            page.setPivotY(h / 2.0f);
-            page.setTranslationX(-shift);
-            page.setRotationY(-angle);
-            page.setRotationX(0.0f);
-            page.setTranslationY(0.0f);
-        } else if (fraction < 0.0f) {
-            page.setPivotX(0.0f);
-            page.setPivotY(h / 2.0f);
-            page.setTranslationX(shift);
-            page.setRotationY(angle);
-            page.setRotationX(0.0f);
-            page.setTranslationY(0.0f);
-        } else {
-            page.setPivotX(w / 2.0f);
-            page.setPivotY(h / 2.0f);
-            page.setTranslationX(0.0f);
-            page.setRotationY(0.0f);
-            page.setRotationX(0.0f);
-            page.setTranslationY(0.0f);
+            page.setPivotY(pivotY);
+            page.setTranslationX(-collapse);
+        } else if (offset < 0f) {   // 左侧镜像
+            page.setPivotX(0f);
+            page.setPivotY(pivotY);
+            page.setTranslationX(collapse);
+        } else {                    // 中心
+            page.setPivotX(w / 2f);
+            page.setPivotY(pivotY);
         }
-        applyScale(page, fraction);
+        page.setRotationY(offset >= 0f ? -angle : angle);
+        page.setRotationX(0f);
+        if (offset == 0f) page.setTranslationX(0f);
     }
 
-    /** QQ 缩放规则：中心 1.0，±1 处 0.9，超出 ±1 固定 0.9 */
-    private void applyScale(View page, float fraction) {
-        if (fraction > 1.0f || fraction < -1.0f) {
-            page.setScaleX(0.9f);
-            page.setScaleY(0.9f);
-        } else if (fraction < 0.0f) {
-            float s = 1.0f + (1.0f - 0.9f) * fraction;
-            page.setScaleX(s);
-            page.setScaleY(s);
-        } else {
-            float s = 1.0f - (1.0f - 0.9f) * fraction;
-            page.setScaleX(s);
-            page.setScaleY(s);
-        }
-    }
+    // ===================== 交互 =====================
 
-    // ===================== QQ 交互 =====================
-
-    /** 点按封面：中心项播放；两侧项先滚到中心（QQ 点按逻辑）；位置为无限循环位置 */
+    /** 点按封面：中心项直接播放；两侧项先滚到中心。位置为循环列表位置 */
     private void onCoverClick(boolean landscape, int position) {
         GalleryLayoutManager lm = landscape ? layoutManagerL : layoutManager;
         RecyclerView rv = landscape ? galleryL : gallery;
@@ -167,7 +187,7 @@ public class GalleryPageV2 extends StandardPageBase {
         if (lm == null || rv == null || a == null || galleryActions == null) return;
         // 触摸封面即视为控制区活动：重置自动隐藏计时（隐藏态下同时呼出控制区）
         galleryActions.onV2ControlsTouched();
-        if (lm.getSelectedPosition() == position) {
+        if (lm.nearestCenteredPosition() == position) {
             galleryActions.playSongAtPosition(a.toRealPosition(position));
         } else {
             rv.smoothScrollToPosition(position);
@@ -202,14 +222,9 @@ public class GalleryPageV2 extends StandardPageBase {
         GalleryLayoutManager lm = landscape ? layoutManagerL : layoutManager;
         GalleryCoverAdapter a = landscape ? adapterL : adapter;
         if (rv == null || lm == null || a == null) return;
-        if (!(landscape ? attachedL : attached)) {
-            lm.attach(rv, a.toLoopPosition(idx));
-            if (landscape) attachedL = true; else attached = true;
-            return;
-        }
-        int selected = lm.getSelectedPosition();
-        if (forceCenter || selected < 0) {
-            lm.centerOn(a.toLoopPosition(idx));
+        int selected = lm.nearestCenteredPosition();
+        if (forceCenter || selected == RecyclerView.NO_POSITION) {
+            lm.centerAt(a.toLoopPosition(idx));
             return;
         }
         int selectedReal = a.toRealPosition(selected);
@@ -298,26 +313,29 @@ public class GalleryPageV2 extends StandardPageBase {
             if (controlsHidden) topBarH = h.systemTopInset;
 
             int galleryH = (int) (height * 0.35f);
+            adapterL.setRequestSize(galleryH);
+            int itemH = adapterL.getItemHeight();
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) galleryL.getLayoutParams();
             // 封面墙必须横跨整屏：中心封面才是屏幕正中，两侧对称
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
-            lp.height = galleryH;
+            lp.height = itemH;
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             lp.topMargin = topBarH;
             galleryL.setLayoutParams(lp);
 
-            // 正方形封面：项尺寸 = 画廊高度
-            adapterL.setRequestSize(galleryH);
+            // 正方形封面：项尺寸 = 画廊高度（含下方倒影）
             if (galleryH != lastLandscapeItem) {
                 lastLandscapeItem = galleryH;
-                if (attachedL) layoutManagerL.centerOn(adapterL.toLoopPosition(currentIndex));
+                if (layoutManagerL != null) {
+                    layoutManagerL.centerAt(adapterL.toLoopPosition(currentIndex));
+                }
             }
 
             coverCol.setVisibility(View.GONE);
             coverL.setVisibility(View.GONE);
 
             titleL.setTitleVisible(false);
-            int lyricTop = topBarH + galleryH + Math.max(4, (int) (height * 0.012f));
+            int lyricTop = topBarH + itemH + Math.max(4, (int) (height * 0.012f));
 
             lockLyricMode(true);
             LinearLayout.LayoutParams lyp = (LinearLayout.LayoutParams) lyricL.getLayoutParams();
@@ -335,24 +353,26 @@ public class GalleryPageV2 extends StandardPageBase {
             if (controlsHidden) topBarH = h.systemTopInset;
             int topMargin = topBarH + (int) (h.density * 10);
 
-            // 竖屏水平封面墙：封面 40% 屏宽（受屏高约束），画廊高=封面高
+            // 竖屏水平封面墙：封面 40% 屏宽（受屏高约束），画廊高 = 封面 + 倒影
             int item = Math.min((int) (width * 0.40f), (int) (height * 0.24f));
-            int galleryH = item;
+            adapter.setRequestSize(item);
+            int itemH = adapter.getItemHeight();
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) gallery.getLayoutParams();
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
-            lp.height = galleryH;
+            lp.height = itemH;
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             lp.topMargin = topMargin;
             gallery.setLayoutParams(lp);
 
-            adapter.setRequestSize(item);
             if (item != lastPortraitItem) {
                 lastPortraitItem = item;
-                if (attached) layoutManager.centerOn(adapter.toLoopPosition(currentIndex));
+                if (layoutManager != null) {
+                    layoutManager.centerAt(adapter.toLoopPosition(currentIndex));
+                }
             }
 
             LinearLayout.LayoutParams ph = (LinearLayout.LayoutParams) coverPlaceholder.getLayoutParams();
-            ph.height = topMargin + galleryH;
+            ph.height = topMargin + itemH;
             coverPlaceholder.setLayoutParams(ph);
 
             title.setTitleVisible(true);
