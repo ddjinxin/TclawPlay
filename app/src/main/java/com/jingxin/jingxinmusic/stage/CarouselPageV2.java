@@ -218,9 +218,14 @@ public class CarouselPageV2 extends StandardPageBase {
             if (carouselL == null) return;
             int topBarH = Math.max(h.calcTopBarHeight(height, width, true),
                     (int) (height * 0.06f));
-            // 顶栏隐藏（精简模式）时卡片顶到屏顶：calcTopBarHeight 内含 systemTopInset，
-            // 隐藏态直接用 systemTopInset 替代，避免两份 inset 叠加
-            if (controlsHidden) topBarH = h.systemTopInset;
+            // 顶栏隐藏（精简模式）时不贴顶：保留安全区 + max(12dp, 2%屏高) 呼吸间距
+            int carouselTop;
+            if (controlsHidden) {
+                carouselTop = h.systemTopInset + Math.max((int) (h.density * 12),
+                        (int) (height * 0.02f));
+            } else {
+                carouselTop = topBarH;
+            }
             int coverSize = (int) (height * 0.28f);
             carouselL.setCoverSize(coverSize);
             if (carouselAdapterL != null) carouselAdapterL.setRequestSize(coverSize); // 封面按卡片实际像素请求，避免小图放大发虚
@@ -229,7 +234,7 @@ public class CarouselPageV2 extends StandardPageBase {
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
             lp.height = coverSize;
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-            lp.topMargin = topBarH; // 旧横屏 carouselTopMargin（calcTopBarHeight 内含 systemTopInset）
+            lp.topMargin = carouselTop; // 顶栏下沿（含 inset）；隐藏态保留呼吸间距
             carouselL.setLayoutParams(lp);
             carouselL.requestLayoutCards();
             // 右列/圆形封面强制收起（父类 layoutLandscapeImpl/applyLyricModeEffect 会回置 VISIBLE）
@@ -237,7 +242,7 @@ public class CarouselPageV2 extends StandardPageBase {
             coverL.setVisibility(View.GONE);
             // 标题：压到卡片下方（旧占位公式 topBarH+卡片高，题距 1.5%H；字号双限）
             float nameSize = Math.min(width * 0.65f * 0.048f, height * 0.08f * 0.55f);
-            int nameMargin = topBarH + coverSize + Math.max(4, (int) (height * 0.015f));
+            int nameMargin = carouselTop + coverSize + Math.max(4, (int) (height * 0.015f));
             titleL.applyScene(new SongTitleBar.TitleScene(nameSize, 0.7f, nameMargin, true));
             LinearLayout.LayoutParams artistLp =
                     (LinearLayout.LayoutParams) titleL.artistView().getLayoutParams();
@@ -278,10 +283,16 @@ public class CarouselPageV2 extends StandardPageBase {
         } else {
             if (carousel == null) return;
             int topBarH = h.calcTopBarHeight(height, width, false);
-            // 顶栏隐藏（精简模式）时卡片顶到屏顶：同横屏，隐藏态只用 systemTopInset
-            if (controlsHidden) topBarH = h.systemTopInset;
             int coverSize = (int) (height * 0.25f);
-            int carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10); // 顶栏下沿+10dp 呼吸间距（已恢复）
+            // 顶栏显示：顶栏下沿 + 10dp；隐藏：不再用 systemTopInset+10dp
+            // （车机无状态栏时只剩 10dp，视觉贴顶），保留安全区 + 呼吸间距
+            int carouselTopMargin;
+            if (controlsHidden) {
+                carouselTopMargin = h.systemTopInset + Math.max((int) (h.density * 12),
+                        (int) (height * 0.02f));
+            } else {
+                carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10); // 顶栏下沿+10dp 呼吸间距
+            }
             int carouselHeight = coverSize + (int) (h.density * 16);
             carousel.setCoverSize(coverSize);
             if (carouselAdapter != null) carouselAdapter.setRequestSize(coverSize); // 同上：竖屏卡片像素

@@ -532,6 +532,18 @@ public class LyricView extends View {
         return showPrevLine;
     }
 
+    /** 下一行（当前行下方）是否显示：关掉即只显示当前行 */
+    private boolean showNextLine = true;
+
+    public void setShowNextLine(boolean show) {
+        this.showNextLine = show;
+        invalidate();
+    }
+
+    public boolean isShowNextLine() {
+        return showNextLine;
+    }
+
     private void drawDoubleLineMode(Canvas canvas) {
         
         if (currentLineIndex < 0 || currentLineIndex >= lines.size()) {
@@ -542,7 +554,7 @@ public class LyricView extends View {
                 
                 float secondH = 0;
                 StaticLayout secondLayout = null;
-                if (lines.size() > 1) {
+                if (showNextLine && lines.size() > 1) {
                     secondLayout = buildSimpleLayout(
                             lines.get(1), textSizeNormal, ColorUtil.adjustAlpha(getFadedTextColor(), 0.6f));
                     secondH = getWrappedHeight(lines.get(1).text, textSizeNormal);
@@ -569,7 +581,7 @@ public class LyricView extends View {
         if (showPrevLine && currentLineIndex > 0) {
             prevH = getWrappedHeight(lines.get(currentLineIndex - 1).text, textSizeNormal);
         }
-        if (currentLineIndex + 1 < lines.size()) {
+        if (showNextLine && currentLineIndex + 1 < lines.size()) {
             nextH = getWrappedHeight(lines.get(currentLineIndex + 1).text, textSizeNormal);
         }
         
@@ -616,7 +628,7 @@ public class LyricView extends View {
         drawLayoutAt(canvas, currentLayout, currentTop);
         
         // 下一行
-        if (currentLineIndex + 1 < lines.size()) {
+        if (showNextLine && currentLineIndex + 1 < lines.size()) {
             KrcParser.LyricLine nextLine = lines.get(currentLineIndex + 1);
             float nextTop = currentBottom + lineSpacing;
             StaticLayout nextLayout = buildSimpleLayout(nextLine, textSizeNormal, ColorUtil.adjustAlpha(getFadedTextColor(), 0.6f));

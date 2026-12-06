@@ -54,6 +54,8 @@ public class GalleryPageV2 extends StandardPageBase {
     /** 上一次布局算出的封面尺寸，尺寸变化才重新居中 */
     private int lastPortraitItem = 0;
     private int lastLandscapeItem = 0;
+    /** 横屏歌词高度占倒影高度的比例（单行歌词叠在倒影上） */
+    private static final float LYRIC_REFLECTION_RATIO = 0.85f;
     /** 列表长度版本：歌单变化（循环基数变化）时强制定位居中 */
     private int lastLoopVersion = -1;
 
@@ -275,12 +277,15 @@ public class GalleryPageV2 extends StandardPageBase {
         LyricView ly = landscape ? lyricL : lyric;
         if (ly == null) return;
         if (landscape) {
+            // 横屏只显示当前行（单行）：不显示上一行与下一行
             if (ly.getDisplayMode() != LyricView.DisplayMode.DOUBLE_LINE) {
                 ly.setDisplayMode(LyricView.DisplayMode.DOUBLE_LINE);
             }
             ly.setShowPrevLine(false);
+            ly.setShowNextLine(false);
         } else {
             ly.setShowPrevLine(true);
+            ly.setShowNextLine(true);
             if (ly.getDisplayMode() == LyricView.DisplayMode.FULL) {
                 ly.setDisplayMode(LyricView.DisplayMode.MULTI_LINE);
             }
@@ -315,12 +320,15 @@ public class GalleryPageV2 extends StandardPageBase {
             int galleryH = (int) (height * 0.35f);
             adapterL.setRequestSize(galleryH);
             int itemH = adapterL.getItemHeight();
+            int reflH = adapterL.getReflectionHeight();
+            // 封面墙整体在页面垂直方向居中（不低于顶栏）
+            int galleryTop = Math.max(topBarH, (height - itemH) / 2);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) galleryL.getLayoutParams();
             // 封面墙必须横跨整屏：中心封面才是屏幕正中，两侧对称
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
             lp.height = itemH;
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-            lp.topMargin = topBarH;
+            lp.topMargin = galleryTop;
             galleryL.setLayoutParams(lp);
 
             // 正方形封面：项尺寸 = 画廊高度（含下方倒影）
@@ -335,13 +343,22 @@ public class GalleryPageV2 extends StandardPageBase {
             coverL.setVisibility(View.GONE);
 
             titleL.setTitleVisible(false);
-            int lyricTop = topBarH + itemH + Math.max(4, (int) (height * 0.012f));
+            // 歌词：单行浮层，位于顶栏下方、封面墙上方之间的区域（垂直居中）
+            int regionTop = topBarH;
+            int regionH = Math.max(0, galleryTop - regionTop);
+            // 高度上限取倒影比例，同时不超过上方区域高度，避免顶到顶栏/封面
+            int lyricH = Math.max(1, Math.min((int) (reflH * LYRIC_REFLECTION_RATIO),
+                    Math.max(1, (int) (regionH * 0.9f))));
+            int lyricTop = regionTop + Math.max(0, (regionH - lyricH) / 2);
 
             lockLyricMode(true);
-            LinearLayout.LayoutParams lyp = (LinearLayout.LayoutParams) lyricL.getLayoutParams();
+            FrameLayout.LayoutParams lyp = (FrameLayout.LayoutParams) lyricL.getLayoutParams();
             lyp.width = (int) (width * 0.65f);
-            lyp.gravity = Gravity.CENTER_HORIZONTAL;
+            lyp.height = lyricH;
+            lyp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             lyp.topMargin = lyricTop;
+            lyp.leftMargin = 0;
+            lyp.rightMargin = 0;
             lyricL.setLayoutParams(lyp);
 
             android.view.ViewGroup.LayoutParams sp = spectrumL.getLayoutParams();
@@ -349,9 +366,16 @@ public class GalleryPageV2 extends StandardPageBase {
             spectrumL.setLayoutParams(sp);
         } else {
             if (gallery == null) return;
-            int topBarH = h.calcTopBarHeight(height, width, false);
-            if (controlsHidden) topBarH = h.systemTopInset;
-            int topMargin = topBarH + (int) (h.density * 10);
+            // 顶栏显示：顶栏下沿 + 10dp 呼吸间距；
+            // 顶栏隐藏：不再直接用 systemTopInset（车机无状态栏时只剩 10dp，视觉贴顶），
+            // 保留系统安全区 + 至少 12dp / 2% 屏高的呼吸间距
+            int topMargin;
+            if (controlsHidden) {
+                topMargin = h.systemTopInset + Math.max((int) (h.density * 12),
+                        (int) (height * 0.02f));
+            } else {
+                topMargin = h.calcTopBarHeight(height, width, false) + (int) (h.density * 10);
+            }
 
             // 竖屏水平封面墙：封面 40% 屏宽（受屏高约束），画廊高 = 封面 + 倒影
             int item = Math.min((int) (width * 0.40f), (int) (height * 0.24f));

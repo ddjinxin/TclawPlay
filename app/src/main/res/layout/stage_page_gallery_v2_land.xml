@@ -58,27 +58,18 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- 信息流（右栏：标题+歌词+底部三件） -->
+    <!-- 信息流（右栏：标题+底部三件；歌词已独立浮于封面上方，本栏贴底） -->
     <LinearLayout
         android:id="@+id/v2_info_flow_land"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:gravity="center_horizontal">
+        android:gravity="center_horizontal|bottom">
 
         <com.jingxin.jingxinmusic.view.SongTitleBar
             android:id="@+id/v2_title_land"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
-
-        <com.jingxin.jingxinmusic.view.LyricView
-            android:id="@+id/v2_lyric_land"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:layout_marginTop="16dp"
-            android:layout_marginStart="16dp"
-            android:layout_marginEnd="16dp" />
 
         <com.jingxin.jingxinmusic.view.SpectrumView
             android:id="@+id/v2_spectrum_land"
@@ -112,6 +103,15 @@
         android:layout_height="200dp"
         android:layout_gravity="center_horizontal|top"
         android:overScrollMode="never" />
+
+    <!-- 横屏歌词：单行浮层，叠在中心封面的倒影上（不占用底部信息流，不接收触摸） -->
+    <com.jingxin.jingxinmusic.view.LyricView
+        android:id="@+id/v2_lyric_land"
+        android:layout_width="match_parent"
+        android:layout_height="100dp"
+        android:layout_gravity="center_horizontal|top"
+        android:clickable="false"
+        android:focusable="false" />
 
     <com.jingxin.jingxinmusic.view.PlayerTopBar
         android:id="@+id/v2_top_bar_land"
