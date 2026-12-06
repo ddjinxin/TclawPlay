@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 画廊封面卡片：10dp 圆角方形封面（当前播放曲由摇摆动画指示） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.jingxin.jingxinmusic.ui.SquareImageView
+        android:id="@+id/gallery_cover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:src="@drawable/ic_music_icon"
+        android:background="@drawable/bg_gallery_cover"
+        android:clipToOutline="true"
+        android:scaleType="centerCrop" />
+
+</FrameLayout>

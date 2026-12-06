@@ -128,15 +128,29 @@ public class PlayerFragment extends BaseFloatFragment {
     private static final int COVER_STYLE_CAROUSEL_V2 = 7; // 第8风格：轮播 V2（自持实例页）
     private static final int COVER_STYLE_COLLAGE_V2 = 8; // 第9风格：拼贴 V2（自研织块墙）
     private static final int COVER_STYLE_RADIO_V2 = 9;   // 电台专用：星空收音机页（动态分流，非用户可选风格）
+    private static final int COVER_STYLE_GALLERY_V2 = 10; // 第10风格：画廊（3D 封面画廊）
     /** V2 风格名（下标=风格值-4，供风格弹窗与切换 Toast 共用） */
-    private static final String[] STYLE_V2_NAMES = {"经典", "沉浸", "唱机", "轮播", "拼贴"};
+    private static final String[] STYLE_V2_NAMES = {"经典", "沉浸", "唱机", "轮播", "拼贴", "画廊"};
+    /** V2 风格值映射（弹窗下标 → 实际风格值；电台 9 不参与用户选择，跳过） */
+    private static final int[] STYLE_V2_VALUES = {
+            COVER_STYLE_CLASSIC_V2, COVER_STYLE_IMMERSIVE_V2,
+            COVER_STYLE_RECORD_V2, COVER_STYLE_CAROUSEL_V2,
+            COVER_STYLE_COLLAGE_V2, COVER_STYLE_GALLERY_V2
+    };
+    /** 风格值 → 风格名（Toast 用） */
+    private static String styleNameOf(int style) {
+        for (int i = 0; i < STYLE_V2_VALUES.length; i++) {
+            if (STYLE_V2_VALUES[i] == style) return STYLE_V2_NAMES[i];
+        }
+        return STYLE_V2_NAMES[0];
+    }
 
     /**
      * 风格值规范化：旧 prefs 值 0~3 映射到 V2 新风格（4~8），越界回落新经典（幂等）。
      */
     private static int normalizeCoverStyle(int style) {
         if (style < COVER_STYLE_CLASSIC_V2) return style + COVER_STYLE_CLASSIC_V2;
-        return style > COVER_STYLE_RADIO_V2 ? COVER_STYLE_CLASSIC_V2 : style;
+        return style > COVER_STYLE_GALLERY_V2 ? COVER_STYLE_CLASSIC_V2 : style;
     }
     private int coverStyle = COVER_STYLE_CLASSIC;
     private int bgSkinMode = 0; // 0=默认模式, 1=双色光晕
@@ -162,7 +176,8 @@ public class PlayerFragment extends BaseFloatFragment {
     private com.jingxin.jingxinmusic.stage.RecordPageV2 recordV2Page; // 唱机
     private com.jingxin.jingxinmusic.stage.CarouselPageV2 carouselV2Page; // 轮播
     private com.jingxin.jingxinmusic.stage.CollagePageV2 collageV2Page;
-    private com.jingxin.jingxinmusic.stage.RadioPageV2 radioV2Page; // 拼贴
+    private com.jingxin.jingxinmusic.stage.RadioPageV2 radioV2Page; // 电台
+    private com.jingxin.jingxinmusic.stage.GalleryPageV2 galleryV2Page; // 画廊
     private com.jingxin.jingxinmusic.stage.StagePage currentScene;
     /** currentScene 本次进入时的方向形态（横竖切换时 layout 前需 exit→enter 重建，等价旧架构两 Scene 实例） */
     private boolean enteredAsLandscape = false;
@@ -224,6 +239,8 @@ public class PlayerFragment extends BaseFloatFragment {
                 ((com.jingxin.jingxinmusic.stage.CollagePageV2) cp).syncQueueData();
             } else if (cp instanceof com.jingxin.jingxinmusic.stage.RadioPageV2) {
                 ((com.jingxin.jingxinmusic.stage.RadioPageV2) cp).syncQueueData();
+            } else if (cp instanceof com.jingxin.jingxinmusic.stage.GalleryPageV2) {
+                ((com.jingxin.jingxinmusic.stage.GalleryPageV2) cp).syncPlaylistPosition();
             }
                 // 切歌时重置自动隐藏计时（新歌重新计算5秒窗口）
                 if (controlsHideEnabled) {
@@ -432,6 +449,8 @@ public class PlayerFragment extends BaseFloatFragment {
                             ((com.jingxin.jingxinmusic.stage.CollagePageV2) cp2).syncQueueData();
                         } else if (cp2 instanceof com.jingxin.jingxinmusic.stage.RadioPageV2) {
                             ((com.jingxin.jingxinmusic.stage.RadioPageV2) cp2).syncQueueData();
+                        } else if (cp2 instanceof com.jingxin.jingxinmusic.stage.GalleryPageV2) {
+                            ((com.jingxin.jingxinmusic.stage.GalleryPageV2) cp2).syncPlaylistPosition();
                         }
                         // 启动直达歌词动效：歌单就绪后进入上次记忆的效果（仅冷启动首次，消费即失效）
                         if (pendingAutoEnterLyricEffect) {
@@ -522,6 +541,7 @@ public class PlayerFragment extends BaseFloatFragment {
         if (recordV2Page != null) recordV2Page.setControlsHiddenFromHost(hidden);
         if (carouselV2Page != null) carouselV2Page.setControlsHiddenFromHost(hidden);
         if (immersiveV2Page != null) immersiveV2Page.setControlsHiddenFromHost(hidden);
+        if (galleryV2Page != null) galleryV2Page.setControlsHiddenFromHost(hidden);
     }
 
     /** 根据播放状态更新自动隐藏开关：播放中启用，暂停/停止禁用并强制显示 */
@@ -826,7 +846,7 @@ public class PlayerFragment extends BaseFloatFragment {
     /** 前后台闸门分发给四场景页（页内转发给 aurora 竖/横双实例，未装页空桩） */
     private void setStagePagesHostResumed(boolean resumed) {
         com.jingxin.jingxinmusic.stage.StagePage[] pages =
-                {classicV2Page, immersiveV2Page, recordV2Page, carouselV2Page};
+                {classicV2Page, immersiveV2Page, recordV2Page, carouselV2Page, galleryV2Page};
         for (com.jingxin.jingxinmusic.stage.StagePage p : pages) {
             if (p != null) p.setHostResumed(resumed);
         }
@@ -1018,6 +1038,7 @@ public class PlayerFragment extends BaseFloatFragment {
             case COVER_STYLE_CAROUSEL_V2:   return carouselV2Page;
             case COVER_STYLE_COLLAGE_V2:   return collageV2Page;
             case COVER_STYLE_RADIO_V2:     return radioV2Page;
+            case COVER_STYLE_GALLERY_V2: return galleryV2Page;
             case COVER_STYLE_CLASSIC_V2:
             default:                        return classicV2Page;
         }
@@ -1391,6 +1412,15 @@ public class PlayerFragment extends BaseFloatFragment {
                     installV2Page(p);
                 }
                 return radioV2Page;
+            case COVER_STYLE_GALLERY_V2:
+                if (galleryV2Page == null) {
+                    com.jingxin.jingxinmusic.stage.GalleryPageV2 p =
+                            new com.jingxin.jingxinmusic.stage.GalleryPageV2(sceneHelper);
+                    p.setActions(buildGalleryV2Actions()); // 画廊专属 actions（列表桥）
+                    galleryV2Page = p;
+                    installV2Page(p);
+                }
+                return galleryV2Page;
             case COVER_STYLE_CLASSIC_V2:
             default: // 异常 prefs 值也回落新经典（旧四风格已下线）
                 if (classicV2Page == null) {
@@ -1615,6 +1645,9 @@ public class PlayerFragment extends BaseFloatFragment {
         if (!placeholder && carouselV2Page != null && song != null) {
             carouselV2Page.offerPlayerCover(song, bitmap);
         }
+        if (!placeholder && galleryV2Page != null && song != null) {
+            galleryV2Page.offerPlayerCover(song, bitmap);
+        }
         // Hub 封面通道广播（独立页订阅；旧页直调路径不变，双轨互不影响）
         stateHub.setCover(bitmap);
         // 通知 Service 更新 MediaSession metadata（含封面）
@@ -1783,6 +1816,44 @@ public class PlayerFragment extends BaseFloatFragment {
         };
     }
 
+    /** 第10风格（画廊V2）动作桥：新经典桥 + 播放列表三方法（引用型数据走桥不走Hub） */
+    private com.jingxin.jingxinmusic.stage.GalleryPageV2.Actions buildGalleryV2Actions() {
+        com.jingxin.jingxinmusic.stage.StagePage.Actions base = buildV2Actions();
+        return new com.jingxin.jingxinmusic.stage.GalleryPageV2.Actions() {
+            @Override public void togglePlayPause() { base.togglePlayPause(); }
+            @Override public void playPrevious() { base.playPrevious(); }
+            @Override public void playNext() { base.playNext(); }
+            @Override public void togglePlayOrder() { base.togglePlayOrder(); }
+            @Override public void showHistoryDialog() { base.showHistoryDialog(); }
+            @Override public void toggleFavorite() { base.toggleFavorite(); }
+            @Override public void saveBiliOffline() { base.saveBiliOffline(); }
+            @Override public void showSpectrumPicker(View anchor) { base.showSpectrumPicker(anchor); }
+            @Override public void showEffectPickerPopup(View anchor) { base.showEffectPickerPopup(anchor); }
+            @Override public void showLyricSearchPopup(View anchor) { base.showLyricSearchPopup(anchor); }
+            @Override public void openLyricEffect() { base.openLyricEffect(); }
+            @Override public boolean isFavorite() { return base.isFavorite(); }
+            @Override public boolean isBiliSong() { return base.isBiliSong(); }
+            @Override public boolean isBiliDownloadEnabled() { return base.isBiliDownloadEnabled(); }
+            @Override public void exitPlayerPage() { base.exitPlayerPage(); }
+            @Override public void switchOutfitStyle() { base.switchOutfitStyle(); }
+            @Override public void onSeekStart() { base.onSeekStart(); }
+            @Override public void onSeekTo(int positionMs) { base.onSeekTo(positionMs); }
+            @Override public void onSeekStop() { base.onSeekStop(); }
+            @Override public boolean isControlsHidden() { return base.isControlsHidden(); }
+            @Override public void onV2ControlsTouched() { base.onV2ControlsTouched(); }
+            @Override public void addToPlaylist() { base.addToPlaylist(); }
+            @Override public void playSongAtPosition(int queueIndex) { base.playSongAtPosition(queueIndex); }
+            @Override public void openLyricEffectRemembered() { base.openLyricEffectRemembered(); }
+            @Override public java.util.List<Song> getPlaylist() {
+                return (bound && playerBinder != null) ? playerBinder.getPlaylist() : null;
+            }
+            @Override public int getCurrentIndex() {
+                return (bound && playerBinder != null) ? playerBinder.getCurrentIndex() : 0;
+            }
+            @Override public void playSongAt(int delta) { PlayerFragment.this.playSongAt(delta); }
+        };
+    }
+
     /** 第5风格（新经典V2）的动作桥：数据与播放逻辑共享，视图独立 */
     private com.jingxin.jingxinmusic.stage.StagePage.Actions buildV2Actions() {
         return new com.jingxin.jingxinmusic.stage.StagePage.Actions() {
@@ -1883,8 +1954,11 @@ public class PlayerFragment extends BaseFloatFragment {
         if (togglePopupClose(stylePickerPopup)) return;
 
         Context ctx = requireContext();
-        int raw = coverStyle - COVER_STYLE_CLASSIC_V2;
-        if (raw < 0 || raw >= STYLE_V2_NAMES.length) raw = 0; // 旧风格异常态归位经典
+        int raw = -1;
+        for (int i = 0; i < STYLE_V2_VALUES.length; i++) {
+            if (coverStyle == STYLE_V2_VALUES[i]) { raw = i; break; }
+        }
+        if (raw < 0) raw = 0; // 旧风格异常态归位经典
         final int current = raw;
         float sf = PlaylistPopupUI.scale(ctx);
         int accent = PlaylistPopupUI.titleColor(isNightMode);
@@ -1898,7 +1972,7 @@ public class PlayerFragment extends BaseFloatFragment {
                     i == current ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
                     accent, v -> {
                         stylePickerPopup.dismiss();
-                        if (pick != current) switchToCoverStyle(COVER_STYLE_CLASSIC_V2 + pick);
+                        if (pick != current) switchToCoverStyle(STYLE_V2_VALUES[pick]);
                     }));
         }
         PlaylistPopupUI.equalize(list);
@@ -1937,7 +2011,7 @@ public class PlayerFragment extends BaseFloatFragment {
         // 重新加载封面
         loadCover();
 
-        android.widget.Toast.makeText(requireContext(), STYLE_V2_NAMES[coverStyle - COVER_STYLE_CLASSIC_V2],
+        android.widget.Toast.makeText(requireContext(), styleNameOf(coverStyle),
                 android.widget.Toast.LENGTH_SHORT).show();
     }
 
@@ -2472,7 +2546,7 @@ public class PlayerFragment extends BaseFloatFragment {
         // 乐酷 resize 连续重建下多代页面对象累积泄漏（cx 日志 13:58:13 六连复活实锤）。
         // 仅注销不置 null：卸载态调用点（setCover 等）无判空，stale 安全、null 会 NPE
         com.jingxin.jingxinmusic.stage.StagePage[] pages =
-                {classicV2Page, immersiveV2Page, recordV2Page, carouselV2Page};
+                {classicV2Page, immersiveV2Page, recordV2Page, carouselV2Page, galleryV2Page};
         for (com.jingxin.jingxinmusic.stage.StagePage p : pages) if (p != null) p.exit();
         if (lyricEffectManager != null) lyricEffectManager.detach();
     }

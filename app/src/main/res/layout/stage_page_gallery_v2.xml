@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 画廊风格页 V2 · 竖屏（第10风格，3D 水平封面墙）
+     结构：RecyclerView 画廊置顶全宽 + 信息流（歌词/频谱/进度/控制） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/v2_page_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/player_bg">
+
+    <!-- 背景栈 -->
+    <com.jingxin.jingxinmusic.view.AuroraGradientView
+        android:id="@+id/v2_aurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/v2_blur"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:alpha="0"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/v2_dark_mask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/overlay_dark_black"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/v2_hide_touch_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- 信息流 -->
+    <LinearLayout
+        android:id="@+id/v2_info_flow"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center_horizontal">
+
+        <View
+            android:id="@+id/v2_cover_placeholder"
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
+
+        <com.jingxin.jingxinmusic.view.SongTitleBar
+            android:id="@+id/v2_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <com.jingxin.jingxinmusic.view.LyricView
+            android:id="@+id/v2_lyric"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="16dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp" />
+
+        <com.jingxin.jingxinmusic.view.SpectrumView
+            android:id="@+id/v2_spectrum"
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_marginBottom="16dp"
+            android:layout_marginStart="0dp"
+            android:layout_marginEnd="0dp" />
+
+        <com.jingxin.jingxinmusic.view.ProgressPanel
+            android:id="@+id/v2_progress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp" />
+
+        <com.jingxin.jingxinmusic.view.ControlBar
+            android:id="@+id/v2_control"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp" />
+    </LinearLayout>
+
+    <!-- 封面区（父类绑定依赖，画廊默认收起） -->
+    <FrameLayout
+        android:id="@+id/v2_cover_area"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone">
+
+        <com.jingxin.jingxinmusic.view.RotatingCoverView
+            android:id="@+id/v2_cover"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal|top"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="@drawable/tv_focus_round" />
+
+        <com.jingxin.jingxinmusic.view.SpectrumView
+            android:id="@+id/v2_spectrum_ring"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- 画廊封面层（本风格专属：全宽置顶水平封面墙，尺寸代码动态设） -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/gv2_gallery"
+        android:layout_width="match_parent"
+        android:layout_height="160dp"
+        android:layout_gravity="center_horizontal|top"
+        android:overScrollMode="never" />
+
+    <com.jingxin.jingxinmusic.view.PlayerTopBar
+        android:id="@+id/v2_top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top" />
+
+</FrameLayout>
