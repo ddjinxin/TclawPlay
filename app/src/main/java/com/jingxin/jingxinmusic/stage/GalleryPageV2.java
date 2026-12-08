@@ -112,6 +112,17 @@ public class GalleryPageV2 extends StandardPageBase {
         });
         rv.getViewTreeObserver().addOnGlobalLayoutListener(
                 () -> applyRailTransforms(lm)); // 尺寸变化后重刷变换
+        // 布局管理器重排/补位完成即刷新变换（不依赖 VTO，见 setRelayoutListener 注释）
+        lm.setRelayoutListener(() -> applyRailTransforms(lm));
+        // 跨窗口重挂兜底：乐酷悬浮剥离/回挂 fragment_container 时旧窗口 VTO
+        // 监听全部失效，回到任一窗口后立即按当前几何重刷一次
+        rv.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {
+                v.post(() -> applyRailTransforms(lm));
+            }
+            @Override public void onViewDetachedFromWindow(View v) {
+            }
+        });
     }
 
     /** 对已挂载的每个封面按相对中心偏移应用 3D 变换 */
@@ -295,9 +306,11 @@ public class GalleryPageV2 extends StandardPageBase {
     @Override
     public void applyControlsHidden(boolean hidden) {
         super.applyControlsHidden(hidden);
+        // 已退出的页不 post（syncPagesControlsHidden 会同步所有页；此处 post 的 layout 是复活路径入口）
+        if (!pageActive) return;
         if (h.rootLayout != null && h.rootLayout.getWidth() > 0 && h.rootLayout.getHeight() > 0) {
             h.rootLayout.post(() -> {
-                if (h.rootLayout.getWidth() > 0 && h.rootLayout.getHeight() > 0) {
+                if (pageActive && h.rootLayout.getWidth() > 0 && h.rootLayout.getHeight() > 0) {
                     layout(h.rootLayout.getWidth(), h.rootLayout.getHeight());
                 }
             });

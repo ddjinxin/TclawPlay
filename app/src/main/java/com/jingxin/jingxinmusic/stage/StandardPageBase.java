@@ -57,7 +57,15 @@ public class StandardPageBase extends StagePage {
 
     // ===== 双 XML 根与视图 =====
     protected View portraitRoot;   // 竖屏布局根（默认=stage_page_classic_v2.xml，子类覆写 providePortraitLayout 换自己的）
-    protected View landscapeRoot;  // 横屏布局根（默认=stage_page_classic_v2_land.xml）
+    protected View landscapeRoot;  // 横屏布局根（默认=stage_page_classic_v2_land.xml，子类覆写 provideLandscapeLayout 换自己的）
+
+    /**
+     * 活跃真值（enter 置位 / exit 复位）：layout() 的"双 root 不可见兜底"只为活跃页的分屏
+     * resize 中间态服务；已 exit 的页（如画廊切经典后）被 syncPagesControlsHidden 间接触发
+     * layout 时，兜底错把退出页的 root 复活成 VISIBLE——后 install 的页 z 序在上，整页盖住
+     * 当前活跃页（背景/歌词/频谱全是退出页旧实例：频谱不动、封面墙缺失的残留界面）。
+     */
+    protected boolean pageActive = false;
 
     // 竖屏视图
     private AuroraGradientView aurora; private ImageView blurBg;
@@ -301,6 +309,7 @@ public class StandardPageBase extends StagePage {
     @Override
     public void enter() {
         if (!installed) return;
+        pageActive = true;
         boolean landscape = h.isLandscapeMode;
         portraitRoot.setVisibility(landscape ? View.GONE : View.VISIBLE);
         landscapeRoot.setVisibility(landscape ? View.VISIBLE : View.GONE);
@@ -435,6 +444,7 @@ public class StandardPageBase extends StagePage {
     @Override
     public void exit() {
         if (!installed) return;
+        pageActive = false;
         unsubscribeHub();
         // 解绑组件 Hub（防止后台仍刷新不可见实例）
         control.detachHub(); controlL.detachHub();
@@ -655,7 +665,7 @@ public class StandardPageBase extends StagePage {
 
     @Override
     public void layout(int width, int height) {
-        if (!installed) return;
+        if (!installed || !pageActive) return;
         lastWidth = width;
         lastHeight = height;
         boolean landscape = h.isLandscapeMode;
