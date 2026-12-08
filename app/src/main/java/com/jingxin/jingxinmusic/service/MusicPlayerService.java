@@ -44,6 +44,7 @@ import com.jingxin.jingxinmusic.cloud.CloudProvider;
 import com.jingxin.jingxinmusic.cloud.CloudProviders;
 import com.jingxin.jingxinmusic.cloud.CloudRefs;
 import com.jingxin.jingxinmusic.util.CompatUtil;
+import com.jingxin.jingxinmusic.util.LyricFetcher;
 import com.jingxin.jingxinmusic.util.RadioMetricsStore;
 import com.jingxin.jingxinmusic.util.FileUtil;
 import com.jingxin.jingxinmusic.util.FavoriteManager;
@@ -252,7 +253,8 @@ public class MusicPlayerService extends Service {
             if (!ACTION_LYRIC_AVAILABLE.equals(intent.getAction())) return;
             if (mediaSessionFallback != null) handler.removeCallbacks(mediaSessionFallback);
             deferMediaSessionUpdate = false;
-            doUpdateMediaSessionMetadata();
+            // 强刷：附时间戳隐藏字段，确保乐酷收到变化通知绕过同 key 去重重查 Download/lyrics（此时文件刚落盘）
+            doUpdateMediaSessionMetadataForce();
         }
     };
 
@@ -519,10 +521,13 @@ public class MusicPlayerService extends Service {
         // 预填充上一次播放的歌曲信息，避免其他应用（如乐酷桌面）首次进入时读到空 metadata
         Song lastSong = Song.fromPrefs(getSharedPreferences("last_played", MODE_PRIVATE));
         if (lastSong != null) {
+            // 与 buildMetadataBuilder 同规：空 artist 兜底"未知歌手"，否则乐酷 H() 闸门不放行歌词查询
+            String prefillArtist = Song.displayArtist(lastSong.artist);
+            if (prefillArtist.isEmpty()) prefillArtist = "未知歌手";
             MediaMetadataCompat.Builder initBuilder = new MediaMetadataCompat.Builder()
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, lastSong.title)
                     .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, lastSong.title)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, Song.displayArtist(lastSong.artist))
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, prefillArtist)
                     .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, lastSong.album)
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, lastSong.duration);
             mediaSession.setMetadata(initBuilder.build());
@@ -1228,12 +1233,14 @@ public class MusicPlayerService extends Service {
         new Thread(() -> {
             String url = null;
             String srcName = "云盘";
+            String authSource = null;
             java.util.Map<String, String> headers = java.util.Collections.emptyMap();
             try {
                 CloudProvider provider = CloudProviders.forRef(this, ref);
                 if (provider == null) throw new java.io.IOException("未找到该云盘源");
-                if (provider.source() != null && provider.source().name != null) {
-                    srcName = provider.source().name;
+                if (provider.source() != null) {
+                    if (provider.source().name != null) srcName = provider.source().name;
+                    authSource = provider.source().type;
                 }
                 headers = provider.playHeaders();
                 url = provider.resolvePlayUrl(ref);
@@ -1245,6 +1252,7 @@ public class MusicPlayerService extends Service {
             final String errMsg = lastCloudError;
             final java.util.Map<String, String> playHeaders = headers;
             final String sourceName = srcName;
+            final String authType = authSource;
             handler.post(() -> {
                 biliFetching = false;
                 if (playUrl == null || playUrl.isEmpty()) {
@@ -1254,6 +1262,8 @@ public class MusicPlayerService extends Service {
                         errIntent.setPackage(getPackageName());
                         errIntent.putExtra("play_error", true);
                         errIntent.putExtra("error_message", sourceName + "登录已过期，请重新扫码");
+                        // 携带源类型：UI 层据此直接拉起对应扫码页（天翼等）
+                        errIntent.putExtra("auth_source", authType);
                         sendBroadcast(errIntent);
                         return;
                     }
@@ -1813,27 +1823,40 @@ public class MusicPlayerService extends Service {
         doUpdateMediaSessionMetadata();
     }
 
-    private void doUpdateMediaSessionMetadata() {
+    /**
+     * 强刷版本：附加上次不同的隐藏字段（NUM_TRACKS=时间戳），强制外部应用的
+     * onMetadataChanged 触发并绕过其同 key 去重（乐酷 lg1 的 strV.equals(G) 闸门），
+     * 用于歌词下载落盘后的重推——此时 Download/lyrics 文件已就位，乐酷重查文件夹即可命中。
+     * 恢复 0ec521f 的历史机制，仅用于歌词就绪/兑底两条路径，不影响定时器去重优化。
+     */
+    private void doUpdateMediaSessionMetadataForce() {
         Song currentSong = getCurrentSong();
         if (currentSong == null || mediaSession == null) return;
+        try {
+            MediaMetadataCompat.Builder builder = new MediaMetadataCompat.Builder(
+                    buildMetadataBuilder(currentSong).build());
+            builder.putLong(MediaMetadataCompat.METADATA_KEY_NUM_TRACKS, System.currentTimeMillis());
+            mediaSession.setMetadata(builder.build());
+        } catch (Exception ignored) {
+            doUpdateMediaSessionMetadata();
+        }
+    }
 
-        // 无效歌手（<unknown>/空）重空显示：乐酷桌面遇空 artist 会跳过该行不显示，等效隐藏
-        String artist = Song.displayArtist(currentSong.artist);
-
-        // 封面指纹：缓存文件长度+修改时间（文件不变则指纹不变）。
-        // 不能用 bitmap.hashCode()：每次解码都是新对象，对象哈希天然不同会导致去重失效。
-        String coverName = com.jingxin.jingxinmusic.model.Song.toFileName(currentSong.title, currentSong.artist) + ".jpg";
-        File cacheCoverFile = new File(com.jingxin.jingxinmusic.util.CoverLoader.getCoverDir(this), coverName);
-        String coverFingerprint = (cacheCoverFile.exists() && cacheCoverFile.length() > 0)
-                ? cacheCoverFile.length() + "@" + cacheCoverFile.lastModified() : "";
-
+    private MediaMetadataCompat.Builder buildMetadataBuilder(Song currentSong) {
+        // 乐酷 MusicService.H() 要求 TITLE 与 ARTIST 都非空才发起歌词查询（标题串含歌手的无标签歌曲
+        // displayArtist 返回空串会被静默跳过），media 层恢复 0ec521f 的"未知歌手"兜底；
+        // UI 显示不受影响（仍走 displayArtist 空白），resolveArtistInBackground 解析出真实歌手后
+        // 指纹变化触发重推，乐酷按新 key 重查恰逢歌词已落盘即可命中
+        String artistMeta = Song.displayArtist(currentSong.artist);
+        if (artistMeta.isEmpty()) artistMeta = "未知歌手";
         MediaMetadataCompat.Builder builder = new MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentSong.title)
                 .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentSong.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artistMeta)
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, currentSong.album != null ? currentSong.album : "")
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentSong.duration);
-
+        String coverName = com.jingxin.jingxinmusic.model.Song.toFileName(currentSong.title, currentSong.artist) + ".jpg";
+        File cacheCoverFile = new File(com.jingxin.jingxinmusic.util.CoverLoader.getCoverDir(this), coverName);
         if (cacheCoverFile.exists() && cacheCoverFile.length() > 0) {
             Bitmap coverBitmap = com.jingxin.jingxinmusic.util.BitmapUtil.decodeSampledFromFile(cacheCoverFile.getAbsolutePath(), 200, 200);
             if (coverBitmap != null) {
@@ -1845,6 +1868,14 @@ public class MusicPlayerService extends Service {
             builder.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, currentSong.albumArt);
             builder.putString(MediaMetadataCompat.METADATA_KEY_ART_URI, currentSong.albumArt);
         }
+        return builder;
+    }
+
+    private void doUpdateMediaSessionMetadata() {
+        Song currentSong = getCurrentSong();
+        if (currentSong == null || mediaSession == null) return;
+
+        MediaMetadataCompat.Builder builder = buildMetadataBuilder(currentSong);
 
         mediaSession.setMetadata(builder.build());
         // 同步去重缓存：事件驱动推送后更新指纹，避免定时器随后重复推同一份内容
@@ -2010,12 +2041,19 @@ public class MusicPlayerService extends Service {
             // 本地无缓存，延迟更新 MediaSession，等歌词下载完成（lyricAvailableReceiver 触发）
             // 5秒兜底：歌词搜索失败时也要更新 MediaSession
             deferMediaSessionUpdate = true;
+            // 无 UI 场景兜底：乐酷桌面等外部控制器切歌时，PlayerFragment/MiniFloatService 都可能在场缺席，
+            // 无人发歌词下载 → 公共目录永远无文件 → 外部歌词功能失效。Service 自己发起下载，
+            // 成功后 notifyLyricAvailable 广播会踢开 deferMediaSessionUpdate，与 UI 屈加载链路完全兼容；
+            // UI 层同时下载也不会冲突（同名覆盖，幂等）
+            ensureLyricDownloaded(song);
             if (mediaSessionFallback != null) handler.removeCallbacks(mediaSessionFallback);
             mediaSessionFallback = () -> {
                 if (deferMediaSessionUpdate) {
                     syncLyricToPublicDir(song);
                     deferMediaSessionUpdate = false;
-                    doUpdateMediaSessionMetadata();
+                    // 强刷：5秒时尚未收到歌词就绪广播（下载可能仍在途或已写入）重推一次，
+                    // 若期间歌词已落盘乐酷重查即可命中；未落盘则退化为普通更新不影响。
+                    doUpdateMediaSessionMetadataForce();
                 }
             };
             handler.postDelayed(mediaSessionFallback, 5000);
@@ -2053,6 +2091,36 @@ public class MusicPlayerService extends Service {
                     public void onCoverFailed() {
                     }
                 });
+    }
+
+    /**
+     * 无 UI 场景歌词下载兑底：本地缓存无词时由 Service 自发下载。
+     * 防抖：同一首歌唱内存集合内只发起一次（切来切去不重复拉）。
+     * 不阻塞切歌：loadLyric 内部自建线程做网络请求。
+     * 电台直播无歌词，与 UI 层判定一致直接跳过。
+     */
+    private final java.util.HashSet<String> lyricFetchTriedKeys = new java.util.HashSet<>();
+
+    private void ensureLyricDownloaded(Song song) {
+        if (song == null || song.title == null) return;
+        if (song.sourceType == Song.SOURCE_RADIO) return; // 直播流无词
+        String key = song.title + "|" + (song.artist != null ? song.artist : "");
+        synchronized (lyricFetchTriedKeys) {
+            if (!lyricFetchTriedKeys.add(key)) return; // 同曲已试过
+            if (lyricFetchTriedKeys.size() > 200) lyricFetchTriedKeys.clear(); // 粗略防膨胀
+        }
+        String cleanTitle = Song.cleanSongTitle(song.title, song.artist);
+        String cleanArtist = "<unknown>".equals(song.artist) ? "" : (song.artist != null ? song.artist : "");
+        java.io.File lyricsDir = new java.io.File(getExternalFilesDir(null), "lyrics");
+        // 回调空实现：成功路径靠 LyricFetcher 内部 notifyLyricAvailable 广播驱动后续链路
+        LyricFetcher.loadLyric(cleanTitle, cleanArtist, song.filePath, lyricsDir,
+                new LyricFetcher.LyricCallback() {
+                    @Override
+                    public void onLyricFetched(KrcParser.LyricData lyricData) { }
+
+                    @Override
+                    public void onError(String errorMessage) { }
+                }, this, song.title, com.jingxin.jingxinmusic.fragment.SettingsFragment.isLocalLyricPriority(this));
     }
 
     /**
