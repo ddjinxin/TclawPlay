@@ -667,16 +667,42 @@ public class Cloud189Api {
         }
         Map<String, String> h = signedHeaders("GET", "/" + action);
         try (Response r = http("GET", url.toString(), h, null)) {
-            if (r.code() == 401) {
-                throw new IOException("AUTH_EXPIRED");
-            }
+            int httpCode = r.code();
             String t = r.body() != null ? r.body().string() : "";
+            // 会话失效形态一：HTTP 401（部分接口直接返回）
+            if (httpCode == 401) throw new IOException("AUTH_EXPIRED");
             JSONObject d = parse(t);
-            if (d == null) throw new IOException("响应非 JSON: HTTP " + r.code());
-            String resCode = d.optString("res_code", "");
-            if (!resCode.isEmpty() && !"0".equals(resCode)) {
-                throw new IOException(d.optString("res_message", "接口失败 res_code=" + resCode));
+            if (d == null) {
+                // 非 JSON 的 4xx/5xx 必须抛异常，否则会被上层当成“空目录”静默吞掉
+                throw new IOException(httpCode >= 400
+                        ? "接口失败 HTTP " + httpCode : "响应非 JSON: HTTP " + httpCode);
             }
+            // 天翼错误信息有两套键：老接口 res_code/res_message，新接口 errorCode/errorMsg。
+            // 会话失效的真实返回是 HTTP 400 + {"errorCode":"InvalidSessionKey",
+            // "errorMsg":"userSessionBO is null or fail to get sessionsecret by sessionkey"}，
+            // 没有 res_code，旧代码会当成成功，listDir 取不到 fileListAO 便返回空列表，
+            // 表现为“空白目录、不报错、不弹扫码”。
+            String resCode = d.optString("res_code", "");
+            String resMsg = d.optString("res_message", "");
+            String errCode = d.optString("errorCode", "");
+            String errMsg = d.optString("errorMsg", "");
+            String codeStr = !errCode.isEmpty() ? errCode : resCode;
+            String msgStr = !errMsg.isEmpty() ? errMsg : resMsg;
+            boolean bizError = (!errCode.isEmpty() && !"0".equals(errCode))
+                    || (!resCode.isEmpty() && !"0".equals(resCode));
+            if (bizError) {
+                // 会话/token 类错误统一归一为 AUTH_EXPIRED，交由 Provider.refreshSession
+                // 续期或清会话；刷新失败后浏览层才会拉起扫码页（两端守卫都认 "AUTH"）。
+                String hint = (codeStr + " " + msgStr).toLowerCase(java.util.Locale.ROOT);
+                if (hint.contains("session") || hint.contains("token") || hint.contains("cookie")
+                        || hint.contains("login") || msgStr.contains("会话")
+                        || msgStr.contains("登录") || msgStr.contains("过期")) {
+                    throw new IOException("AUTH_EXPIRED");
+                }
+                throw new IOException(msgStr.isEmpty() ? "接口失败 " + codeStr : msgStr);
+            }
+            // 无业务错误键但 HTTP 非 2xx：同样视为失败，杜绝静默空列表
+            if (httpCode >= 400) throw new IOException("接口失败 HTTP " + httpCode);
             return d;
         }
     }

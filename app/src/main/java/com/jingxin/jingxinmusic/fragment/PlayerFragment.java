@@ -259,6 +259,9 @@ public class PlayerFragment extends BaseFloatFragment {
                     android.widget.Toast.makeText(requireContext(),
                             msg != null ? msg : "连续播放失败，请检查网络或音乐文件",
                             android.widget.Toast.LENGTH_SHORT).show();
+                    // 云盘会话失效：直接弹出对应扫码页，不必让用户再进设置找登录入口
+                    com.jingxin.jingxinmusic.ui.CloudAuthPrompt
+                            .open(PlayerFragment.this, intent.getStringExtra("auth_source"));
                     return;
                 }
                 boolean playing = intent.getBooleanExtra(MusicPlayerService.EXTRA_IS_PLAYING, false);

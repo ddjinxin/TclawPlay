@@ -56,6 +56,7 @@ import com.jingxin.jingxinmusic.model.BrowseItem;
 import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.service.MusicPlayerService;
 import com.jingxin.jingxinmusic.service.MusicPlayerService.MusicPlayerBinder;
+import com.jingxin.jingxinmusic.ui.CloudAuthPrompt;
 import com.jingxin.jingxinmusic.util.BitmapUtil;
 import com.jingxin.jingxinmusic.util.BiliApi;
 import com.jingxin.jingxinmusic.util.BiliConfig;
@@ -279,6 +280,15 @@ public class MainFragment extends BaseFloatFragment {
                     miniSongArtist.setText(Song.displayArtist(artist));
                     miniPlayerWrap.setVisibility(View.VISIBLE);
                     if (shimmerAnimator != null && !shimmerAnimator.isRunning()) shimmerAnimator.start();
+                }
+                // 云盘会话失效（自动连播/主页起播）：主页同样直接弹对应扫码页
+                if (intent.getBooleanExtra("play_error", false)) {
+                    String msg = intent.getStringExtra("error_message");
+                    if (msg != null) {
+                        android.widget.Toast.makeText(requireContext(), msg,
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    CloudAuthPrompt.open(MainFragment.this, intent.getStringExtra("auth_source"));
                 }
             } else if (MusicPlayerService.ACTION_THEME_CHANGED.equals(action)) {
                 // 高德日夜切换：悬浮态 Activity 已 stopped 不会走 onResume 重读，必须广播驱动刷新
@@ -1400,6 +1410,11 @@ public class MainFragment extends BaseFloatFragment {
                 if (isActivityGone() || token != cloudNavToken) return;
                 browseLoading.setVisibility(View.GONE);
                 if (err != null && result.isEmpty()) {
+                    // 云盘会话失效：直接拉起对应扫码页（清会话后浏览层自然回到源列表，不会循环弹页）
+                    if (isCloud && err.contains("AUTH") && activeNetSource != null
+                            && CloudAuthPrompt.open(this, activeNetSource.type)) {
+                        return;
+                    }
                     rvBrowse.setVisibility(View.GONE);
                     tvSetupMsg.setText("加载失败：" + err);
                     webdavSetupArea.setVisibility(View.VISIBLE);
