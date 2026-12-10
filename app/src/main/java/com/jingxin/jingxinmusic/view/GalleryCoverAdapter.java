@@ -372,6 +372,12 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
 
     private void loadCover(GalleryHolder holder, Song song, boolean isCurrent, int position) {
         final String key = keyOf(song);
+        // 记录该 holder 当前绑定的封面 key：异步回调以此判断能否上屏。
+        // 不能用 getAdapterPosition()==position 做守卫——乐酷悬浮窗尺寸过渡期
+        // setRequestSize/notifyItemChanged 会高频重绑 holder（同一 holder 被复用到
+        // 别的循环位置、或处于 scrap 瞬态），位置守卫一落空 bitmap 就被丢弃且
+        // 永不重试，槽位停在占位空卡（滑动/重进页面触发重绑才恢复）。
+        holder.boundCoverKey = key;
         Bitmap cached = coverCache.get(key);
         if (cached == null && key.equals(playerCoverKey)) cached = playerCover;
         if (cached == null) {
@@ -389,7 +395,9 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
         requestCover(song, key, new CoverLoader.CoverCallback() {
             @Override
             public void onCoverLoaded(Bitmap bitmap) {
-                if (holder.getAdapterPosition() == position) {
+                // key 守卫：holder 仍显示同一首歌（含循环列表里其他副本、或处于
+                // scrap 瞬态）即可安全上屏；已绑到别的歌则跳过，下轮 bind 命中缓存
+                if (key.equals(holder.boundCoverKey)) {
                     holder.coverView.setImageBitmap(bitmap);
                     holder.reflectionView.setCover(bitmap);
                 }
@@ -453,6 +461,8 @@ public class GalleryCoverAdapter extends RecyclerView.Adapter<GalleryCoverAdapte
     static class GalleryHolder extends RecyclerView.ViewHolder {
         final ImageView coverView;
         final CoverReflectionView reflectionView;
+        /** 当前绑定歌曲的封面 key（异步回调守卫用，见 loadCover） */
+        String boundCoverKey;
 
         GalleryHolder(@NonNull View itemView) {
             super(itemView);

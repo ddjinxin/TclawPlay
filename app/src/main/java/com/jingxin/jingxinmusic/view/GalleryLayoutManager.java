@@ -55,6 +55,7 @@ public class GalleryLayoutManager extends RecyclerView.LayoutManager
 
     private ItemDimension dimension;
     private SelectListener selectListener;
+    private Runnable relayoutListener;
 
     /** 初始定位请求（首次布局后消费一次） */
     private int pendingCenter = RecyclerView.NO_POSITION;
@@ -81,6 +82,17 @@ public class GalleryLayoutManager extends RecyclerView.LayoutManager
 
     public void setSelectListener(@Nullable SelectListener listener) {
         this.selectListener = listener;
+    }
+
+    /**
+     * 每次"依据原点重排完子项"后的回调（页面挂 3D 变换用）。
+     * 不依赖 ViewTreeObserver 的全局布局监听：乐酷悬浮会把整棵视图树
+     * 换窗口重挂，旧窗口上的全局布局监听全部失效，变换会停留在最后
+     * 一次滚动时的旧值，子项被旧位移推离槽位导致封面空缺；改为布局
+     * 管理器在重排/补位结束时直接回调，窗口怎么搬都能拿到新几何。
+     */
+    public void setRelayoutListener(@Nullable Runnable listener) {
+        this.relayoutListener = listener;
     }
 
     /** 请求把 position 居中（无动画，立即重排） */
@@ -213,6 +225,7 @@ public class GalleryLayoutManager extends RecyclerView.LayoutManager
             layoutDecorated(v, x, top, x + itemWidth, top + itemHeight);
             mounted++;
         }
+        if (relayoutListener != null) relayoutListener.run();
     }
 
     private void resetOrigin() {
@@ -352,6 +365,7 @@ public class GalleryLayoutManager extends RecyclerView.LayoutManager
             measureChildWithMargins(v, 0, 0);
             layoutDecorated(v, tailRight, top, tailRight + itemWidth, top + itemHeight);
         }
+        if (relayoutListener != null) relayoutListener.run();
     }
 
     private boolean isCyclic() {
