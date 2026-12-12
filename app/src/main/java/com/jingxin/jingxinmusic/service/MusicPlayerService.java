@@ -87,6 +87,10 @@ public class MusicPlayerService extends Service {
     // 歌词就绪广播（歌词写入公共目录后发，补上LRC/KRC路径）
     public static final String ACTION_LYRIC_AVAILABLE = "com.jingxin.jingxinmusic.LYRIC_AVAILABLE";
     public static final String EXTRA_IS_PLAYING = "is_playing";
+    /** 走带是否仍处于“应当发声”态：缓冲中（playWhenReady 且未播完）也算 true。
+     *  切歌瞬间 isPlaying() 会短暂为 false，UI 据此区分“真暂停”与“切歌缓冲”，
+     *  避免自动连播时把控制栏/侧栏强制呼出 */
+    public static final String EXTRA_PLAYBACK_ACTIVE = "playback_active";
     public static final String EXTRA_SONG_TITLE = "song_title";
     public static final String EXTRA_SONG_ARTIST = "song_artist";
     public static final String EXTRA_CURRENT_POSITION = "current_position";
@@ -1751,6 +1755,17 @@ public class MusicPlayerService extends Service {
         return exoPlayer != null && exoPlayer.isPlaying();
     }
 
+    /** 走带活跃判定：只看播放意向 playWhenReady。
+     *  切歌链路上的 BUFFERING/IDLE/ENDED 都不改 playWhenReady（stop() 也只置 IDLE），
+     *  因此自动连播全程恒为 true；只有真正 pause()（含音频焦点丢失）才为 false。
+     *  ENDED 必须按活跃处理：每首歌结束都会先到 ENDED 再 playNext，判停会让控制栏每次弹一下 */
+    private boolean isPlaybackActive() {
+        if (isFallbackMode && fallbackPlayer != null) {
+            return fallbackPlayer.isPlaying();
+        }
+        return exoPlayer != null && exoPlayer.getPlayWhenReady();
+    }
+
     private int getCurrentPosition() {
         if (isFallbackMode && fallbackPlayer != null) {
             return fallbackPlayer.getCurrentPosition();
@@ -1991,6 +2006,7 @@ public class MusicPlayerService extends Service {
             Intent intent = new Intent(ACTION_PLAY_STATE_CHANGED);
             if (pkg != null) intent.setPackage(pkg);
             intent.putExtra(EXTRA_IS_PLAYING, isPlaying());
+            intent.putExtra(EXTRA_PLAYBACK_ACTIVE, isPlaybackActive());
             if (currentSong != null) {
                 intent.putExtra(EXTRA_SONG_TITLE, currentSong.title);
                 intent.putExtra(EXTRA_SONG_ARTIST, currentSong.artist);

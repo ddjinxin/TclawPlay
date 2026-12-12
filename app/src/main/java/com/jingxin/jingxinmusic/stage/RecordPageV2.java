@@ -117,9 +117,9 @@ public class RecordPageV2 extends StandardPageBase {
         int rightPanelWidth = (int) (width * 0.35f);
         int coverSize = (int) (rightPanelWidth * 0.70f);
         float unit = coverSize / 21f;
-        int topBarH = h.calcTopBarHeight(height, width, true);
-        int topBarBelow = topBarH + (int) (h.density * 8);
-        int armReserve = (int) ((cwDist() + cwRad() + 0.3f + 0.35f) * unit) + (int) (h.density * 8) + 12; // +12px 安全余量：确保配重球整体在顶栏按钮下方
+        // 侧边栏化：顶栏不再占顶部，基准改为屏顶（系统栏+8dp）
+        int topBarBelow = h.systemTopInset + (int) (h.density * 8);
+        int armReserve = (int) ((cwDist() + cwRad() + 0.3f + 0.35f) * unit) + (int) (h.density * 8) + 12; // +12px 安全余量：确保配重球整体在顶部安全下方
         coverCol.post(() -> {
             int colH = coverCol.getHeight();
             if (colH > 0) {

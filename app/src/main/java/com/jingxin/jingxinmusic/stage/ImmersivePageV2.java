@@ -18,7 +18,7 @@ import com.jingxin.jingxinmusic.view.ControlBar;
 import com.jingxin.jingxinmusic.view.ImmersiveOverlayView;
 import com.jingxin.jingxinmusic.view.LandscapeGradientOverlay;
 import com.jingxin.jingxinmusic.view.LyricView;
-import com.jingxin.jingxinmusic.view.PlayerTopBar;
+import com.jingxin.jingxinmusic.view.PlayerSideBar;
 import com.jingxin.jingxinmusic.view.ProgressPanel;
 import com.jingxin.jingxinmusic.view.RotatingCoverView;
 import com.jingxin.jingxinmusic.view.SongTitleBar;
@@ -54,7 +54,7 @@ public class ImmersivePageV2 extends StagePage {
     private SpectrumView spectrum;
     private ProgressPanel progress;
     private ControlBar control;
-    private PlayerTopBar topBarView;
+    private PlayerSideBar topBarView;
 
     // 横屏
     private AuroraGradientView auroraL;
@@ -68,7 +68,7 @@ public class ImmersivePageV2 extends StagePage {
     private SpectrumView spectrumL;
     private ProgressPanel progressL;
     private ControlBar controlL;
-    private PlayerTopBar topBarViewL;
+    private PlayerSideBar topBarViewL;
 
     // ===== 状态 =====
     private boolean installed = false;
@@ -162,7 +162,7 @@ public class ImmersivePageV2 extends StagePage {
         SpectrumView sp = land ? spectrumL : spectrum;
         ControlBar cb = land ? controlL : control;
         ProgressPanel pp = land ? progressL : progress;
-        PlayerTopBar tb = land ? topBarViewL : topBarView;
+        PlayerSideBar tb = land ? topBarViewL : topBarView;
         View touchLayer = land ? hideTouchL : hideTouch;
 
         cb.setListener(new ControlBar.Listener() {
@@ -177,11 +177,11 @@ public class ImmersivePageV2 extends StagePage {
             @Override public void onDownload() { if (actions != null) actions.saveBiliOffline(); notifyActivity(); }
         });
 
-        tb.setListener(new PlayerTopBar.Listener() {
+        tb.setListener(new PlayerSideBar.Listener() {
             @Override public void onBack() { if (actions != null) actions.exitPlayerPage(); }
-            @Override public void onEffect(View anchor) { if (actions != null) actions.showEffectPickerPopup(anchor); }
-            @Override public void onLyricEffect() { if (actions != null) actions.openLyricEffect(); }
-            @Override public void onLyricSearch(View anchor) { if (actions != null) actions.showLyricSearchPopup(anchor); }
+            @Override public void onEffect(View anchor) { if (actions != null) actions.showEffectPickerPopup(anchor); collapseSideBarForPopup(); }
+            @Override public void onLyricEffect() { if (actions != null) actions.openLyricEffect(); collapseSideBarForPopup(); }
+            @Override public void onLyricSearch(View anchor) { if (actions != null) actions.showLyricSearchPopup(anchor); collapseSideBarForPopup(); }
             @Override public void onSpectrum(View anchor, boolean longPress) {
                 if (actions == null) return;
                 SpectrumView active = land ? spectrumL : spectrum;
@@ -192,12 +192,13 @@ public class ImmersivePageV2 extends StagePage {
                 }
                 if (active.isSpectrumVisible()) {
                     actions.showSpectrumPicker(anchor);
+                    collapseSideBarForPopup();
                 } else {
                     active.toggleVisibility();
                     spectrumHidden = !active.isSpectrumVisible();
                 }
             }
-            @Override public void onOutfit() { if (actions != null) actions.switchOutfitStyle(); }
+            @Override public void onOutfit() { if (actions != null) actions.switchOutfitStyle(); collapseSideBarForPopup(); }
         });
 
         // 歌词：沉浸不支持全屏（双行↔多行互切），模式变化后本页收敛
@@ -340,6 +341,9 @@ public class ImmersivePageV2 extends StagePage {
             applyBackgroundState();
             applySpectrumTint();
             applyLyricHighlight();
+            // 侧边栏渐变随封面主色刷新（主色同帧稍后更新，post 下一帧取新值）
+            if (topBarView != null) topBarView.post(topBarView::refreshBackground);
+            if (topBarViewL != null) topBarViewL.post(topBarViewL::refreshBackground);
         };
         hb.addCoverColorObserver(coverColorObserver);
         lyricObserver = data -> {
@@ -620,6 +624,15 @@ public class ImmersivePageV2 extends StagePage {
         applyControlsHidden(hidden);
     }
 
+    // ===== 侧栏弹窗联动（与 StandardPageBase 同构，字段私有故独立实现；不随弹窗关闭恢复） =====
+
+    /** 弹窗按钮回调后收起侧栏；精简模式下侧栏本已随控制区隐藏，不动 */
+    private void collapseSideBarForPopup() {
+        if (controlsHidden) return;
+        PlayerSideBar t = h.isLandscapeMode ? topBarViewL : topBarView;
+        if (t != null) t.setVisibility(View.GONE);
+    }
+
     // ===== 布局 =====
 
     @Override
@@ -683,9 +696,9 @@ public class ImmersivePageV2 extends StagePage {
         controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
         int infoWidth = (int) (width * 0.55f);
-        int topBarH = h.calcTopBarHeight(height, width, true);
+        int topBarBelow = h.systemTopInset + (int) (h.density * 8); // 侧边栏化：内容从屏顶起
         titleL.applyScene(new SongTitleBar.TitleScene(
-                infoWidth * 0.048f, 0.7f, topBarH + (int) (h.density * 8), true));
+                infoWidth * 0.048f, 0.7f, topBarBelow, true));
 
         // 封面列：全高跨屏（页面根子级），宽 45% 屏宽右贴边（旧版 35%，加宽封面）；旧 applyLandscapeImmersiveCover 同源
         int coverWidth = (int) (width * 0.45f);

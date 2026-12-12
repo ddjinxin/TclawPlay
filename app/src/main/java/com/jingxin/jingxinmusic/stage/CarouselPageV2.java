@@ -216,16 +216,9 @@ public class CarouselPageV2 extends StandardPageBase {
     private void applyCarouselGeometry(int width, int height) {
         if (h.isLandscapeMode) {
             if (carouselL == null) return;
-            int topBarH = Math.max(h.calcTopBarHeight(height, width, true),
-                    (int) (height * 0.06f));
-            // 顶栏隐藏（精简模式）时不贴顶：保留安全区 + max(12dp, 2%屏高) 呼吸间距
-            int carouselTop;
-            if (controlsHidden) {
-                carouselTop = h.systemTopInset + Math.max((int) (h.density * 12),
-                        (int) (height * 0.02f));
-            } else {
-                carouselTop = topBarH;
-            }
+            // 侧边栏化：顶栏不再占顶部，恒按安全区 + max(12dp, 2%屏高) 呼吸间距置顶
+            int carouselTop = h.systemTopInset + Math.max((int) (h.density * 12),
+                    (int) (height * 0.02f));
             int coverSize = (int) (height * 0.28f);
             carouselL.setCoverSize(coverSize);
             if (carouselAdapterL != null) carouselAdapterL.setRequestSize(coverSize); // 封面按卡片实际像素请求，避免小图放大发虚
@@ -258,7 +251,7 @@ public class CarouselPageV2 extends StandardPageBase {
             lyricL.setMaxTextSizeForHeight(Float.MAX_VALUE);
             lyricL.setMaxLyricAreaHeight(Float.MAX_VALUE);
             float lyricTopMargin = Math.max(4, (int) (height * 0.015f));
-            float usedHeight = topBarH + height * 0.08f + lyricTopMargin
+            float usedHeight = carouselTop + height * 0.08f + lyricTopMargin
                     + height * 0.08f + height * 0.01f + height * 0.015f + height * 0.03f;
             float lyricAreaHeight = Math.max(40f, height - usedHeight);
             float cur = nameSize * 1.2f;
@@ -282,17 +275,10 @@ public class CarouselPageV2 extends StandardPageBase {
             spectrumL.setLayoutParams(sp);
         } else {
             if (carousel == null) return;
-            int topBarH = h.calcTopBarHeight(height, width, false);
             int coverSize = (int) (height * 0.25f);
-            // 顶栏显示：顶栏下沿 + 10dp；隐藏：不再用 systemTopInset+10dp
-            // （车机无状态栏时只剩 10dp，视觉贴顶），保留安全区 + 呼吸间距
-            int carouselTopMargin;
-            if (controlsHidden) {
-                carouselTopMargin = h.systemTopInset + Math.max((int) (h.density * 12),
-                        (int) (height * 0.02f));
-            } else {
-                carouselTopMargin = h.systemTopInset + topBarH + (int) (h.density * 10); // 顶栏下沿+10dp 呼吸间距
-            }
+            // 侧边栏化：顶栏不再占顶部，恒按安全区 + max(12dp, 2%屏高) 呼吸间距置顶
+            int carouselTopMargin = h.systemTopInset + Math.max((int) (h.density * 12),
+                    (int) (height * 0.02f));
             int carouselHeight = coverSize + (int) (h.density * 16);
             carousel.setCoverSize(coverSize);
             if (carouselAdapter != null) carouselAdapter.setRequestSize(coverSize); // 同上：竖屏卡片像素

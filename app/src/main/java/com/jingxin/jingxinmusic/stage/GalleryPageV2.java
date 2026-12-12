@@ -326,9 +326,8 @@ public class GalleryPageV2 extends StandardPageBase {
     private void applyGalleryGeometry(int width, int height) {
         if (h.isLandscapeMode) {
             if (galleryL == null) return;
-            int topBarH = Math.max(h.calcTopBarHeight(height, width, true),
-                    (int) (height * 0.06f));
-            if (controlsHidden) topBarH = h.systemTopInset;
+            // 侧边栏化：顶栏不再占顶部，恒以系统安全区为地板线
+            int topBarH = h.systemTopInset;
 
             int galleryH = (int) (height * 0.35f);
             adapterL.setRequestSize(galleryH);
@@ -379,16 +378,9 @@ public class GalleryPageV2 extends StandardPageBase {
             spectrumL.setLayoutParams(sp);
         } else {
             if (gallery == null) return;
-            // 顶栏显示：顶栏下沿 + 10dp 呼吸间距；
-            // 顶栏隐藏：不再直接用 systemTopInset（车机无状态栏时只剩 10dp，视觉贴顶），
-            // 保留系统安全区 + 至少 12dp / 2% 屏高的呼吸间距
-            int topMargin;
-            if (controlsHidden) {
-                topMargin = h.systemTopInset + Math.max((int) (h.density * 12),
-                        (int) (height * 0.02f));
-            } else {
-                topMargin = h.calcTopBarHeight(height, width, false) + (int) (h.density * 10);
-            }
+            // 侧边栏化：顶栏不再占顶部，恒按安全区 + max(12dp, 2%屏高) 呼吸间距
+            int topMargin = h.systemTopInset + Math.max((int) (h.density * 12),
+                    (int) (height * 0.02f));
 
             // 竖屏水平封面墙：封面 40% 屏宽（受屏高约束），画廊高 = 封面 + 倒影
             int item = Math.min((int) (width * 0.40f), (int) (height * 0.24f));

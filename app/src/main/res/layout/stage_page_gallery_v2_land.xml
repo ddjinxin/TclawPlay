@@ -113,10 +113,10 @@
         android:clickable="false"
         android:focusable="false" />
 
-    <com.jingxin.jingxinmusic.view.PlayerTopBar
+    <com.jingxin.jingxinmusic.view.PlayerSideBar
         android:id="@+id/v2_top_bar_land"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top" />
+        android:layout_gravity="start|center_vertical" />
 
 </FrameLayout>

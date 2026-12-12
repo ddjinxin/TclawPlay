@@ -241,15 +241,15 @@ private void revealTopBar() {
         boolean radio = isRadioPlaying();
         if (topBarV != null) {
             forceTopBarNightTheme(topBarV);
-            if (topBarV instanceof com.jingxin.jingxinmusic.view.PlayerTopBar) {
-                ((com.jingxin.jingxinmusic.view.PlayerTopBar) topBarV).setRadioMode(radio);
+            if (topBarV instanceof com.jingxin.jingxinmusic.view.PlayerSideBar) {
+                ((com.jingxin.jingxinmusic.view.PlayerSideBar) topBarV).setRadioMode(radio);
             }
             topBarV.setVisibility(View.VISIBLE);
         }
         if (topBarLV != null) {
             forceTopBarNightTheme(topBarLV);
-            if (topBarLV instanceof com.jingxin.jingxinmusic.view.PlayerTopBar) {
-                ((com.jingxin.jingxinmusic.view.PlayerTopBar) topBarLV).setRadioMode(radio);
+            if (topBarLV instanceof com.jingxin.jingxinmusic.view.PlayerSideBar) {
+                ((com.jingxin.jingxinmusic.view.PlayerSideBar) topBarLV).setRadioMode(radio);
             }
             topBarLV.setVisibility(View.VISIBLE);
         }
@@ -265,10 +265,12 @@ private void revealTopBar() {
                 && list.get(idx).sourceType == Song.SOURCE_RADIO;
     }
 
-    /** 顶栏恒夜间态（清滤镜白图标）：墙恒深底，白天染深色会看不清 */
+    /** 侧栏主题：与其他模式同源——跟随系统日夜 + 封面主色渐变（底色面板自持，不再恒夜间） */
     private void forceTopBarNightTheme(View topBarView) {
-        if (topBarView instanceof com.jingxin.jingxinmusic.view.PlayerTopBar) {
-            ((com.jingxin.jingxinmusic.view.PlayerTopBar) topBarView).applyTheme(true, 0);
+        if (topBarView instanceof com.jingxin.jingxinmusic.view.PlayerSideBar) {
+            boolean night = PlayerStateHub.get().isNightMode();
+            ((com.jingxin.jingxinmusic.view.PlayerSideBar) topBarView)
+                    .applyTheme(night, com.jingxin.jingxinmusic.util.ThemeColors.dayTextPrimary());
         }
     }
 

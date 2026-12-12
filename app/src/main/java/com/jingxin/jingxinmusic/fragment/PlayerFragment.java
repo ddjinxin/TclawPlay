@@ -242,11 +242,10 @@ public class PlayerFragment extends BaseFloatFragment {
             } else if (cp instanceof com.jingxin.jingxinmusic.stage.GalleryPageV2) {
                 ((com.jingxin.jingxinmusic.stage.GalleryPageV2) cp).syncPlaylistPosition();
             }
-                // 切歌时重置自动隐藏计时（新歌重新计算5秒窗口）
-                if (controlsHideEnabled) {
-                    showControls(false);
-                    resetControlsHideTimer();
-                }
+                // 切歌时重置自动隐藏计时（新歌重新计算5秒窗口）。
+                // 不强制 showControls：控制区/左侧六键面板已隐藏时保持隐藏，
+                // 否则每切一首歌左侧面板都会展开动画"弹"一次（用户反馈反复出现）；唤出仍由点屏机制负责
+                if (controlsHideEnabled) resetControlsHideTimer();
                 // 切歌时重建频谱（sessionId 可能变化，如 ExoPlayer 重建或 MediaPlayer 兜底）
                 if (com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().isFloating() || (isSpectrumStartable() && bound && playerBinder != null)) {
                     stopSpectrum();
@@ -265,9 +264,12 @@ public class PlayerFragment extends BaseFloatFragment {
                     return;
                 }
                 boolean playing = intent.getBooleanExtra(MusicPlayerService.EXTRA_IS_PLAYING, false);
+                // 自动隐藏判定用「走带活跃」而非 isPlaying：切歌/缓冲瞬间 isPlaying=false，
+                // 不能当成暂停，否则自动连播每首歌都会把控制栏和左侧侧栏强制呼出一次
+                boolean active = intent.getBooleanExtra(MusicPlayerService.EXTRA_PLAYBACK_ACTIVE, playing);
                 stateHub.setPlaying(playing); // 数据中枢同步
                 updatePlayPauseButton(playing);
-                updateControlsAutoHideState(playing);
+                updateControlsAutoHideState(active);
             } else if (MusicPlayerService.ACTION_PLAY_ORDER_CHANGED.equals(action)) {
                 int order = intent.getIntExtra(MusicPlayerService.EXTRA_PLAY_ORDER, 0);
                 stateHub.setPlayOrder(order); // 数据中枢同步

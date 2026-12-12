@@ -22,7 +22,7 @@ import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.view.AuroraGradientView;
 import com.jingxin.jingxinmusic.view.ControlBar;
 import com.jingxin.jingxinmusic.view.LyricView;
-import com.jingxin.jingxinmusic.view.PlayerTopBar;
+import com.jingxin.jingxinmusic.view.PlayerSideBar;
 import com.jingxin.jingxinmusic.view.ProgressPanel;
 import com.jingxin.jingxinmusic.view.RotatingCoverView;
 import com.jingxin.jingxinmusic.view.SongTitleBar;
@@ -78,7 +78,7 @@ public class StandardPageBase extends StagePage {
     protected SongTitleBar title; protected LyricView lyric;
     protected SpectrumView spectrum;
     private ProgressPanel progress; private ControlBar control;
-    private PlayerTopBar topBar;
+    private PlayerSideBar topBar;
 
     // 横屏视图（_land 后缀 XML，独立实例）
     private AuroraGradientView auroraL; private ImageView blurBgL;
@@ -90,7 +90,7 @@ public class StandardPageBase extends StagePage {
     protected SongTitleBar titleL; protected LyricView lyricL;
     protected SpectrumView spectrumL; // 子类（轮播V2）横屏频谱高按旧公式 0.08H 重设
     private ProgressPanel progressL; private ControlBar controlL;
-    private PlayerTopBar topBarL;
+    private PlayerSideBar topBarL;
 
     // ===== 状态 =====
     private boolean installed = false;
@@ -198,7 +198,7 @@ public class StandardPageBase extends StagePage {
         SpectrumView ring = land ? spectrumRingL : spectrumRing;
         ControlBar cb = land ? controlL : control;
         ProgressPanel pp = land ? progressL : progress;
-        PlayerTopBar tb = land ? topBarL : topBar;
+        PlayerSideBar tb = land ? topBarL : topBar;
         View touchLayer = land ? hideTouchLayerL : hideTouchLayer;
 
         // 进度条拖动（三 V2 风格此前未接此监听——拖动无响应的根因）
@@ -225,12 +225,13 @@ public class StandardPageBase extends StagePage {
             @Override public void onDownload() { if (actions != null) actions.saveBiliOffline(); notifyControlsActivity(); }
         });
 
-        // 顶栏事件（PlayerTopBar 统一回调）：返回/装扮/弹窗/动效键全桥到 Fragment
-        tb.setListener(new PlayerTopBar.Listener() {
+        // 侧边栏事件（PlayerSideBar 统一回调）：返回/装扮/弹窗/动效键全桥到 Fragment。
+        // 弹窗类动作（音效/动效选择/搜索/频谱选择/装扮）触发后侧栏收起（不随弹窗关闭恢复，由点屏呼出/精简模式恢复唤回）
+        tb.setListener(new PlayerSideBar.Listener() {
             @Override public void onBack() { if (actions != null) actions.exitPlayerPage(); }
-            @Override public void onEffect(View anchor) { if (actions != null) actions.showEffectPickerPopup(anchor); }
-            @Override public void onLyricEffect() { if (actions != null) actions.openLyricEffect(); }
-            @Override public void onLyricSearch(View anchor) { if (actions != null) actions.showLyricSearchPopup(anchor); }
+            @Override public void onEffect(View anchor) { if (actions != null) actions.showEffectPickerPopup(anchor); collapseSideBarForPopup(); }
+            @Override public void onLyricEffect() { if (actions != null) actions.openLyricEffect(); collapseSideBarForPopup(); }
+            @Override public void onLyricSearch(View anchor) { if (actions != null) actions.showLyricSearchPopup(anchor); collapseSideBarForPopup(); }
             @Override public void onSpectrum(View anchor, boolean longPress) {
                 if (actions == null) return;
                 if (longPress) {
@@ -247,12 +248,13 @@ public class StandardPageBase extends StagePage {
                 // 误判成"用户隐藏"后走恢复分支空转，样式选择弹窗永不弹出（V2 圆环样式点击失效根因）
                 if (!spectrumHidden) {
                     actions.showSpectrumPicker(anchor);
+                    collapseSideBarForPopup();
                 } else {
                     spectrumHidden = false;
                     applySpectrumVisibility();
                 }
             }
-            @Override public void onOutfit() { if (actions != null) actions.switchOutfitStyle(); }
+            @Override public void onOutfit() { if (actions != null) actions.switchOutfitStyle(); collapseSideBarForPopup(); }
         });
 
         //歌词：数据经 Hub 广播灌入；点击切模式 → 本页联动（经典分支：toggleMode + 本页收敛）
@@ -404,14 +406,24 @@ public class StandardPageBase extends StagePage {
     }
 
     /**
-     * 精简模式下顶栏跟随显隐（拼贴页 override：隐藏时走它自己的临时顶栏机制，
+     * 精简模式下侧边栏跟随显隐（拼贴页 override：隐藏时走它自己的临时顶栏机制，
      * 恢复时不强制显示，保持"空点呼出"规则）
      */
     protected void applyTopBarHidden(boolean hidden) {
-        for (PlayerTopBar t : new PlayerTopBar[]{topBar, topBarL}) {
+        for (PlayerSideBar t : new PlayerSideBar[]{topBar, topBarL}) {
             if (t != null) t.setVisibility(hidden ? View.GONE : View.VISIBLE);
         }
     }
+
+    // ===== 侧栏弹窗联动：触发新弹窗时收起侧栏（不随弹窗关闭恢复；由点屏呼出/精简模式恢复唤回） =====
+
+    /** 弹窗按钮回调后收起侧栏；精简模式（controlsHidden=true）下侧栏本已随控制区隐藏，不动 */
+    protected void collapseSideBarForPopup() {
+        if (controlsHidden) return;
+        PlayerSideBar t = h.isLandscapeMode ? topBarL : topBar;
+        if (t != null) t.setVisibility(View.GONE);
+    }
+
 
     /** 外部（Fragment 自动隐藏机制）驱动：隐藏/显示 V2 控制区 */
     public void setControlsHiddenFromHost(boolean hidden) {
@@ -554,6 +566,9 @@ public class StandardPageBase extends StagePage {
         }
         aurora.setColors(top, bottom);
         auroraL.setColors(top, bottom);
+        // 侧边栏渐变随封面主色刷新（主色在双色广播同帧稍后更新，post 下一帧取新值）
+        if (topBar != null) topBar.post(topBar::refreshBackground);
+        if (topBarL != null) topBarL.post(topBarL::refreshBackground);
     }
 
     // ===== 四态背景（公式镜像 DefaultBackgroundSkin/AuroraBackgroundSkin 非沉浸分支）=====
@@ -742,17 +757,15 @@ public class StandardPageBase extends StagePage {
         controlL.applyGeometry(height, width, true);
         controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
-        // 标题：topMargin = calcTopBarHeight + 8dp，字号 0.048×65%宽
+        // 标题：侧边栏化后顶栏不再占顶部，内容从屏顶（系统栏+8dp）起，字号 0.048×65%宽
         int infoWidth = (int) (width * 0.65f);
-        int topBarH = h.calcTopBarHeight(height, width, true);
+        int topBarBelow = h.systemTopInset + (int) (h.density * 8);
         titleL.applyScene(new SongTitleBar.TitleScene(
-                infoWidth * 0.048f, 0.7f, topBarH + (int) (h.density * 8), true));
+                infoWidth * 0.048f, 0.7f, topBarBelow, true));
 
-        // 封面：70%×右栏宽；居中基准=剔除顶栏后的可视区（顶栏悬浮在列上方，
-        // 直接 gravity=center 会把顶栏占位也平均，导致封面视觉偏上约半个顶栏高）
+        // 封面：70%×右栏宽；居中基准=屏顶起的可视区（侧边栏悬浮左缘不占位）
         int rightPanelWidth = (int) (width * 0.35f);
         int coverSize = (int) (rightPanelWidth * 0.70f);
-        int topBarBelow = topBarH + (int) (h.density * 8); // 顶栏下沿+呼吸间距
         FrameLayout.LayoutParams coverParams = new FrameLayout.LayoutParams(coverSize, coverSize);
         coverParams.gravity = Gravity.CENTER_HORIZONTAL;
         coverParams.topMargin = topBarBelow;

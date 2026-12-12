@@ -13,7 +13,7 @@ import com.jingxin.jingxinmusic.model.Song;
 import com.jingxin.jingxinmusic.player.PlayerStateHub;
 import com.jingxin.jingxinmusic.util.EffectWallpaperStore;
 import com.jingxin.jingxinmusic.view.EffectWallpaperView;
-import com.jingxin.jingxinmusic.view.PlayerTopBar;
+import com.jingxin.jingxinmusic.view.PlayerSideBar;
 import com.jingxin.jingxinmusic.view.RadioUniverseView;
 import com.jingxin.jingxinmusic.view.StarfieldView;
 
@@ -24,7 +24,7 @@ import java.util.List;
  * 电台星空页 V2（电台专用播放场景：星空 + 漂浮收音机群）
  *
  * 结构：StarfieldView 星空底（壁纸模式时 GONE 由壁纸垫底）/ RadioUniverseView
- * 漂浮收音机层（点收音机切台、点当前台暂停、长按收藏）/ PlayerTopBar 呼出式顶栏
+ * 漂浮收音机层（点收音机切台、点当前台暂停、长按收藏）/ PlayerSideBar 呼出式侧栏
  *（空点/长按呼出，3.5s 自动隐藏；radioMode 禁动效/搜索/装扮三键）。
  * 电台入口专用（effectiveCoverStyle 动态分流），不作为用户可选风格。
  */
@@ -36,7 +36,7 @@ public class RadioPageV2 extends StagePage {
     private StarfieldView starfield;
     private RadioUniverseView universe;
     private EffectWallpaperView wallpaper;
-    private PlayerTopBar topBar;
+    private PlayerSideBar topBar;
     private ImageView favPulse; // 长按收藏心形脉冲
 
     // 顶栏呼出：空点/长按呼出 + 3.5s 自动隐藏
@@ -107,20 +107,22 @@ public class RadioPageV2 extends StagePage {
         // 空点=散开台名群（View 内部处理）；长按空白=呼出顶栏
         universe.setOnLongPressListener((x, y) -> revealTopBar());
 
-        // 顶栏（呼出式）
-        topBar = new PlayerTopBar(ctx);
+        // 侧边栏（呼出式）
+        topBar = new PlayerSideBar(ctx);
         FrameLayout.LayoutParams tbLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         topBar.setLayoutParams(tbLp);
         root.addView(topBar);
-        topBar.setRadioMode(true); // 电台态：动效/搜索/装扮三键禁用
-        topBar.setListener(new PlayerTopBar.Listener() {
+        topBar.setRadioMode(true); // 电台态：仅保留返回+音效两键（直播流无歌词/频谱/装扮）
+        topBar.setListener(new PlayerSideBar.Listener() {
             @Override public void onBack() { if (actions != null) actions.exitPlayerPage(); }
             @Override public void onEffect(View anchor) {
-                // 音效（EQ/软均衡）对电台直播流同样生效，正常弹窗
+                // 音效（EQ/软均衡）对电台直播流同样生效，正常弹窗；
+                // 触发新弹窗时侧栏收起（不随弹窗关闭恢复，长按空白重新呼出）
                 if (actions != null) actions.showEffectPickerPopup(anchor);
+                if (topBar != null) topBar.setVisibility(View.GONE);
             }
-            // 频谱/动效/搜索/装扮与直播流无关（radioMode 已禁用其触发），保持空操作
+            // 动效/搜索/频谱/装扮与直播流无关（radioMode 已隐藏其按钮），保持空操作
         });
         topBar.setVisibility(View.GONE);
 
@@ -213,8 +215,12 @@ public class RadioPageV2 extends StagePage {
         };
         hb.addObserver(stateObserver);
         stateObserver.onStateChanged(hb.getState());
-        // 电波取色：封面副色亮化后注入（无封面电台→电波白色，取色不覆盖）
-        coverColorObserver = (top, bottom) -> { if (radioHasCover) applyWaveColor(bottom != 0 ? bottom : top); };
+        // 电波取色：封面副色亮化后注入（无封面电台→电波白色，取色不覆盖）；
+        // 侧边栏渐变同源刷新（主色稍后更新，post 下一帧取新值）
+        coverColorObserver = (top, bottom) -> {
+            if (radioHasCover) applyWaveColor(bottom != 0 ? bottom : top);
+            if (topBar != null) topBar.post(topBar::refreshBackground);
+        };
         hb.addCoverColorObserver(coverColorObserver);
         if (radioHasCover && hb.hasCoverColors()) {
             applyWaveColor(hb.getCoverColorBottom() != 0 ? hb.getCoverColorBottom() : hb.getCoverColorTop());
@@ -297,7 +303,9 @@ public class RadioPageV2 extends StagePage {
     private void revealTopBar() {
         handler.removeCallbacks(topBarHider);
         if (topBar != null) {
-            topBar.applyTheme(true, 0); // 星空恒深底：恒夜间态白图标
+            // 与其他模式同源：跟随系统日夜 + 封面主色渐变（底色面板自持，不再恒夜间白图标）
+            topBar.applyTheme(PlayerStateHub.get().isNightMode(),
+                    com.jingxin.jingxinmusic.util.ThemeColors.dayTextPrimary());
             topBar.setRadioMode(true);
             topBar.setVisibility(View.VISIBLE);
         }
