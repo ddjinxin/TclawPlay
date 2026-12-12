@@ -1702,28 +1702,27 @@ public class PlayerFragment extends BaseFloatFragment {
 
     /**
      * 统一弹窗：顶部 Tab 切换「当前播放列表 / 播放历史」，沿用公共规格
-     * （等宽选项 / 内容自适应宽度 / 80% 屏高内滚动 / 贴左垂直居中 / 日夜原地换肤）。
-     * Tab 切换按该页内容重建同位置弹窗，避免宽度高度沿用上一页。
+     * （贴左垂直居中 / 80% 屏高内滚动 / 日夜原地换肤）。Tab 切换按该页内容重建同位置弹窗。
+     * 大列表走 ListView 行复用（showRecyclerList）：队列几千首时打开成本 O(可见行数)，
+     * 不再全量构建 + 多遍 measure 卡主线程（旧实现长队列点开约卡 150~400ms）。
      */
     private void showPlaybackPanel(int tab) {
         hidePopupOnNewPanel();
 
         Context ctx = requireContext();
         float sf = PlaylistPopupUI.scale(ctx);
-        int accent = PlaylistPopupUI.titleColor(isNightMode);
         android.widget.LinearLayout container = PlaylistPopupUI.containerWithHeader(ctx,
                 PlaylistPopupUI.tabBar(ctx, new String[]{"当前播放", "播放历史"}, tab, sf, isNightMode,
                         this::showPlaybackPanel), sf, isNightMode);
-        android.widget.LinearLayout list = new android.widget.LinearLayout(ctx);
-        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        List<PlaylistPopupUI.RowSpec> rows = new ArrayList<>();
         playbackPopup = new android.widget.PopupWindow();
 
         if (tab == 0) {
             // 当前播放列表：当前曲选中描边，单击切歌
             List<Song> queue = (bound && playerBinder != null) ? playerBinder.getPlaylist() : null;
             if (queue == null || queue.isEmpty()) {
-                list.addView(PlaylistPopupUI.item(ctx, "当前无播放列表", sf, isNightMode,
-                        PlaylistPopupUI.STATE_DISABLED, accent, null));
+                rows.add(new PlaylistPopupUI.RowSpec("当前无播放列表",
+                        PlaylistPopupUI.STATE_DISABLED, null));
             } else {
                 int currentIdx = playerBinder.getCurrentIndex();
                 for (int i = 0; i < queue.size(); i++) {
@@ -1731,14 +1730,12 @@ public class PlayerFragment extends BaseFloatFragment {
                     Song s = queue.get(i);
                     String name = (s.artist != null && !s.artist.isEmpty() && !"<unknown>".equals(s.artist))
                             ? s.artist + " - " + s.title : s.title;
-                    android.widget.TextView it = PlaylistPopupUI.item(ctx, name, sf, isNightMode,
+                    rows.add(new PlaylistPopupUI.RowSpec(name,
                             i == currentIdx ? PlaylistPopupUI.STATE_SELECTED : PlaylistPopupUI.STATE_NORMAL,
-                            accent, v -> {
+                            v -> {
                                 playbackPopup.dismiss();
                                 playSongAtPosition(idx);
-                            });
-                    it.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    list.addView(it);
+                            }));
                 }
             }
         } else {
@@ -1746,12 +1743,12 @@ public class PlayerFragment extends BaseFloatFragment {
             File historyDir = new File(requireContext().getExternalFilesDir(null), "history");
             List<HistoryManager.HistoryItem> history = HistoryManager.loadHistory(historyDir);
             if (history.isEmpty()) {
-                list.addView(PlaylistPopupUI.item(ctx, "暂无播放记录", sf, isNightMode,
-                        PlaylistPopupUI.STATE_DISABLED, accent, null));
+                rows.add(new PlaylistPopupUI.RowSpec("暂无播放记录",
+                        PlaylistPopupUI.STATE_DISABLED, null));
             } else {
                 for (HistoryManager.HistoryItem item : history) {
-                    android.widget.TextView it = PlaylistPopupUI.item(ctx, item.getDisplayName(), sf, isNightMode,
-                            PlaylistPopupUI.STATE_NORMAL, accent, v -> {
+                    rows.add(new PlaylistPopupUI.RowSpec(item.getDisplayName(),
+                            PlaylistPopupUI.STATE_NORMAL, v -> {
                                 playbackPopup.dismiss();
                                 song = item.song;
                                 loadCover();
@@ -1763,21 +1760,20 @@ public class PlayerFragment extends BaseFloatFragment {
                                     playerBinder.playSong(item.song, history.indexOf(item));
                                     startSpectrumWithPermission();
                                 }
-                            });
-                    it.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    list.addView(it);
+                            }));
                 }
                 // 清空历史置底；清空后留在历史 Tab 显示空态
-                list.addView(PlaylistPopupUI.item(ctx, "清空历史", sf, isNightMode,
-                        PlaylistPopupUI.STATE_NORMAL, accent, v -> {
-                            HistoryManager.clearHistory(historyDir);
-                            showPlaybackPanel(1);
-                        }));
+                rows.add(new PlaylistPopupUI.RowSpec("清空历史", PlaylistPopupUI.STATE_NORMAL, v -> {
+                    HistoryManager.clearHistory(historyDir);
+                    showPlaybackPanel(1);
+                }));
             }
         }
 
-        PlaylistPopupUI.equalize(list, PlaylistPopupUI.maxItemWidth(ctx, sf));
-        activePanel = showPlayerListPanel(playbackPopup, ctx, container, list, sf);
+        int viewH = getAvailableScreenHeight();
+        if (viewH <= 0) viewH = getResources().getDisplayMetrics().heightPixels;
+        activePanel = PlaylistPopupUI.showRecyclerList(ctx, mRootView, playbackPopup, container, rows,
+                sf, isNightMode, (int) (viewH * 0.80f));
     }
 
     /**

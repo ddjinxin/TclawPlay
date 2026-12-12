@@ -2,20 +2,25 @@ package com.jingxin.jingxinmusic.ui;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -325,6 +330,96 @@ public final class PlaylistPopupUI {
             showPopupSafe(popup, anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
         }
         return new Panel(popup, container, sf, density, night);
+    }
+
+    // ==================== 回收式列表（大列表专用，行复用防主线程卡顿） ====================
+
+    /** 行数据：文本 + 三态 + 点击回调（当前播放/播放历史等长列表用） */
+    public static final class RowSpec {
+        public final String text;
+        public final int state;
+        public final View.OnClickListener onClick;
+
+        public RowSpec(String text, int state, View.OnClickListener onClick) {
+            this.text = text;
+            this.state = state;
+            this.onClick = onClick;
+        }
+    }
+
+    /**
+     * 回收式列表弹窗：大列表走 ListView 行复用，打开成本 O(可见行数) 而非 O(全队列)。
+     * 宽度由全部行文本的 Paint 纯测量取最大（微秒级/行）——避免 ListView wrap_content
+     * 触发全量 measure 的大型弹窗老坑；限高用行高估算，超限固定限高、不满则按估算高。
+     */
+    public static Panel showRecyclerList(Context ctx, View anchor, PopupWindow popup, LinearLayout container,
+                                         final List<RowSpec> rows, final float sf, final boolean night,
+                                         int maxListH) {
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        final float density = dm.density;
+        int fh = floatHeightPx();
+        if (fh > 0) maxListH = Math.min(maxListH, (int) (fh * 0.85f));
+
+        // 行宽 = 最长文本 + 左右 padding（与 item 同规格），封顶 maxItemWidth
+        Paint paint = new Paint();
+        paint.setTextSize(16 * density * sf);
+        int textW = 0;
+        for (RowSpec r : rows) {
+            textW = Math.max(textW, (int) Math.ceil(paint.measureText(r.text)));
+        }
+        int avail = maxItemWidth(ctx, sf);
+        int rowW = Math.min(textW + (int) (40 * density * sf), avail);
+        int width = Math.min(Math.max(container.getMinimumWidth(),
+                rowW + (int) (20 * density * sf)), maxWidth(ctx));
+
+        final ListView lv = new ListView(ctx);
+        lv.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        lv.setDividerHeight((int) (6 * density * sf)); // 模拟原选项 4+4 垂直 margin 间隔
+        lv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        lv.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return rows.size(); }
+            @Override public Object getItem(int position) { return rows.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                return rowView(ctx, convertView instanceof OptionItem
+                        ? (OptionItem) convertView : null, rows.get(position), sf, night);
+            }
+        });
+
+        // 行高估算（文本 1.4 倍 + 上下 padding）× 行数：ListView 不能给 wrap_content（会全量测所有行）
+        int rowH = (int) Math.ceil(16 * density * sf * 1.4f) + (int) (28 * density * sf) + lv.getDividerHeight();
+        int est = rowH * rows.size();
+        int maxScrollH = maxListH - (int) ((18 * 1.6f + 12 + 20) * density * sf);
+        container.addView(lv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(est, Math.max(1, maxScrollH))));
+
+        configure(popup, container, width, density, sf);
+        if (anchor != null) {
+            showPopupSafe(popup, anchor, Gravity.START | Gravity.CENTER_VERTICAL, 0, 0);
+        }
+        return new Panel(popup, container, sf, density, night);
+    }
+
+    /** 回收行视图：复用实例只改文本/态/监听；换肤走 Panel 对可见行的原地重绘 + 复用时的全量重设 */
+    static View rowView(Context ctx, OptionItem row, RowSpec spec, float sf, boolean night) {
+        if (row == null) {
+            row = new OptionItem(ctx);
+            float density = ctx.getResources().getDisplayMetrics().density;
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setSingleLine(true);
+            row.setEllipsize(TextUtils.TruncateAt.END);
+            row.setPadding((int) (20 * density * sf), (int) (14 * density * sf),
+                    (int) (20 * density * sf), (int) (14 * density * sf));
+            row.setFocusable(true);
+            CompatUtil.setForegroundCompat(row, ctx.getResources().getDrawable(R.drawable.tv_focus_popup_item));
+        }
+        row.state = spec.state;
+        row.setText(spec.text);
+        row.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                16 * ctx.getResources().getDisplayMetrics().density * sf);
+        styleItem(row, ctx.getResources().getDisplayMetrics().density, sf, night, spec.state, titleColor(night));
+        row.setOnClickListener(spec.state != STATE_DISABLED ? spec.onClick : null);
+        return row;
     }
 
     // ==================== 乐酷悬浮态适配（安全出口 + 尺寸基准） ====================
