@@ -200,6 +200,7 @@ public class GalleryPageV2 extends StandardPageBase {
         if (lm == null || rv == null || a == null || galleryActions == null) return;
         // 触摸封面即视为控制区活动：重置自动隐藏计时（隐藏态下同时呼出控制区）
         galleryActions.onV2ControlsTouched();
+        revealSideBarOnTap(); // 控制区常显态下点封面同样唤出六键侧栏
         if (lm.nearestCenteredPosition() == position) {
             galleryActions.playSongAtPosition(a.toRealPosition(position));
         } else {
@@ -406,7 +407,9 @@ public class GalleryPageV2 extends StandardPageBase {
 
             title.setTitleVisible(true);
             title.applyScene(new SongTitleBar.TitleScene(
-                    width * 0.048f, 0.7f, (int) (h.density * 26), true));
+                    width * 0.048f
+                            * SongTitleBar.titleScale(title.getContext(), false),
+                    0.7f, (int) (h.density * 26), true));
         }
     }
 

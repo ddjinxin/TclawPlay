@@ -105,39 +105,52 @@ public class RecordPageV2 extends StandardPageBase {
         applyTonearmAfterLayout(h.isLandscapeMode);
     }
 
+    /** 横屏封面最终边长（超宽屏按列高收缩后的值；唱臂终态校验与环心共用） */
+    private int landCoverSizeExpected = 0;
+
     /**
      * 唱片机横屏封面位置修正：父类在"变矮列"内居中（底部三件全宽压缩），封面中心比旧版
      * （全高居中）高约 126px，唱臂臂长固定导致支点被挤进顶栏。
      * 本方法把封面改为在"顶栏+唱臂预留高度"之下的区间居中：
      *   封面top = topBarBelow + armReserve + (列高 - topBarBelow - armReserve - coverSize)/2
      * armReserve = pivot上方配重+安全 ≈ 2.8*unit + 8dp（unit=coverSize/21）
+     *
+     * 超宽屏（如 1920×720）：父类尺寸按右栏宽 70% 给（≈470px），列高（底部三件吃掉后）只有约
+     * 440px，封面竖向放不下 → 顶部增量叠加后下缘被封面列裁剪。故封面边长必须同时受列高约束：
+     * 令 armReserve 随封面等比（0.15*S），解 S + 0.15S + 安全余量 <= 列高 - 顶栏下沿，
+     * 取宽基尺寸与高度上限的较小值。
      */
     private void relayoutLandscapeCoverForTonearm(int width, int height) {
         if (coverL == null || coverCol == null) return;
         int rightPanelWidth = (int) (width * 0.35f);
-        int coverSize = (int) (rightPanelWidth * 0.70f);
-        float unit = coverSize / 21f;
+        int widthBasedSize = (int) (rightPanelWidth * 0.70f);
         // 侧边栏化：顶栏不再占顶部，基准改为屏顶（系统栏+8dp）
         int topBarBelow = h.systemTopInset + (int) (h.density * 8);
-        int armReserve = (int) ((cwDist() + cwRad() + 0.3f + 0.35f) * unit) + (int) (h.density * 8) + 12; // +12px 安全余量：确保配重球整体在顶部安全下方
+        int reserveBase = (int) (h.density * 8) + 12; // 配重安全余量（固定部分，不含随封面缩放的臂长部分）
+        int bottomGap = Math.max(4, (int) (h.density * 4)); // 封面下缘与底部三件留白
         coverCol.post(() -> {
             int colH = coverCol.getHeight();
-            if (colH > 0) {
-                int top = topBarBelow + armReserve
-                        + Math.max(0, (colH - topBarBelow - armReserve - coverSize) / 2);
-                android.widget.FrameLayout.LayoutParams p =
-                        (android.widget.FrameLayout.LayoutParams) coverL.getLayoutParams();
-                if (p.topMargin != top || p.width != coverSize) {
-                    p.width = coverSize;
-                    p.height = coverSize;
-                    p.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-                    p.topMargin = top;
-                    coverL.setLayoutParams(p);
-                }
-                // 圆环圆心同步封面真实中心（父类 post 按经典公式算圆心，与本封面位置脱节；
-                // 底部三件隐藏/恢复后列高变化，此处重申保证圆环始终贴封面外沿）
-                updateRingCenter(coverCol.getWidth() / 2, top + coverSize / 2, coverSize);
+            if (colH <= 0) return;
+            int maxByHeight = (int) ((colH - topBarBelow - reserveBase - bottomGap) / 1.15f);
+            int coverSize = widthBasedSize;
+            if (maxByHeight > 0 && coverSize > maxByHeight) coverSize = maxByHeight;
+            landCoverSizeExpected = coverSize;
+            float unit = coverSize / 21f;
+            int armReserve = (int) ((cwDist() + cwRad() + 0.3f + 0.35f) * unit) + reserveBase;
+            int top = topBarBelow + armReserve
+                    + Math.max(0, (colH - topBarBelow - armReserve - coverSize) / 2);
+            android.widget.FrameLayout.LayoutParams p =
+                    (android.widget.FrameLayout.LayoutParams) coverL.getLayoutParams();
+            if (p.topMargin != top || p.width != coverSize) {
+                p.width = coverSize;
+                p.height = coverSize;
+                p.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+                p.topMargin = top;
+                coverL.setLayoutParams(p);
             }
+            // 圆环圆心同步封面真实中心（父类 post 按经典公式算圆心，与本封面位置脱节；
+            // 底部三件隐藏/恢复后列高变化，此处重申保证圆环始终贴封面外沿）
+            updateRingCenter(coverCol.getWidth() / 2, top + coverSize / 2, coverSize);
         });
     }
 
@@ -216,11 +229,12 @@ public class RecordPageV2 extends StandardPageBase {
         int coverW = coverV.getWidth();
         int coverH = coverV.getHeight();
         if (coverW <= 0 || coverH <= 0) return;
-        // 终态校验：封面宽必须已收敛到代码设定值（列宽*0.70 横屏 / 屏高0.25 竖屏）。
+        // 终态校验：封面宽必须已收敛到代码设定值（横屏=列高约束后的边长，竖屏=屏高0.25）。
         // 首帧布局中间态（match_parent 未约束）会算出错误 topMargin 并固化——
         // "首次进入唱臂错位、切歌后恢复"即此因（切歌时布局已稳定）。未收敛则再等一帧。
         if (landscape) {
-            int expectW = (int) (coverV.getWidth() > 0 && coverV.getParent() instanceof android.view.ViewGroup
+            int expectW = landCoverSizeExpected > 0 ? landCoverSizeExpected
+                    : (int) (coverV.getWidth() > 0 && coverV.getParent() instanceof android.view.ViewGroup
                     ? ((android.view.ViewGroup) coverV.getParent()).getWidth() * 0.70f : 0);
             if (expectW > 0 && Math.abs(coverW - expectW) > Math.max(4, expectW * 0.02f)) {
                 coverV.post(() -> applyTonearmFor(coverV, tonearmV, landscape));

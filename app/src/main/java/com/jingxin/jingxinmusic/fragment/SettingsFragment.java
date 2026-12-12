@@ -69,6 +69,9 @@ public class SettingsFragment extends BaseFloatFragment {
     public static final int DEFAULT_DAY_LYRIC_COLOR = 0xFFE53935;   // 默认白天高亮红色
     public static final int DEFAULT_NIGHT_LYRIC_COLOR = 0xFFFFEB3B; // 默认夜间高亮黄色
 
+    /** 歌词字号档位上下限（百分比，5% 一档） */
+    private static final int LYRIC_SIZE_LIMIT = 50;
+
     private boolean isNightMode;
     private boolean dynamicBgEnabled = false;
     private ScrollView rootScroll;
@@ -76,7 +79,12 @@ public class SettingsFragment extends BaseFloatFragment {
     private View rootLayout;
     private TextView tvTitle;
     private LinearLayout topBar;
-    private View dividerTop, dividerMid, dividerMid2, dividerMid3, dividerMid4, dividerMid5, dividerMid6, dividerMid7, dividerMid8;
+    /** 吸顶返回行容器（置于 ScrollView 之上） */
+    private LinearLayout headBar;
+    /** 状态栏顶部 inset，用于头部内边距与 ScrollView 顶部让位 */
+    private int headTopInset = 0;
+    private View dividerTop, dividerMid, dividerMid2, dividerMid3, dividerMid4, dividerMid5, dividerMid6, dividerMid7, dividerMid8, dividerLyricSize, dividerTitleSize;
+    private View divLyricSizeGroups, divTitleSizeGroups;
     private ImageView btnBack;
     private ImageView btnHelp;
     private TextView[] styleTabs = new TextView[4];
@@ -86,6 +94,14 @@ public class SettingsFragment extends BaseFloatFragment {
     private android.widget.CheckBox cbClearMusic, cbClearCover, cbClearLyric;
     private TextView tvNightTitle, tvStyleTitle, tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvLyricTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle, tvAutoThemeTitle, tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle, tvRadioProbeDesc;
     private TextView tvNightDesc, tvStyleDesc, tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvLyricDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc, tvAutoThemeDesc, tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvLyricFollowDesc, tvClearCacheDesc;
+    /** 歌词大小（横竖屏各自档位：标题/描述/行标签/数值/±按钮） */
+    private TextView tvLyricSizeTitle, tvLyricSizeDesc, tvLyricSizeLandLabel, tvLyricSizePortraitLabel;
+    private TextView tvLyricSizeLandValue, tvLyricSizePortraitValue;
+    private TextView btnLyricSizeLandMinus, btnLyricSizeLandPlus, btnLyricSizePortraitMinus, btnLyricSizePortraitPlus;
+    /** 歌名大小（结构同歌词） */
+    private TextView tvTitleSizeTitle, tvTitleSizeDesc, tvTitleSizeLandLabel, tvTitleSizePortraitLabel;
+    private TextView tvTitleSizeLandValue, tvTitleSizePortraitValue;
+    private TextView btnTitleSizeLandMinus, btnTitleSizeLandPlus, btnTitleSizePortraitMinus, btnTitleSizePortraitPlus;
     private android.widget.Spinner spinnerAutoHideControls;
     private TextView tvAutoHideControlsTitle, tvAutoHideControlsDesc;
     private TextView[] bgSkinTabs = new TextView[2];
@@ -237,10 +253,12 @@ public class SettingsFragment extends BaseFloatFragment {
         setupBootAutoStartSwitch(view);
         setupAutoHideControls(view);
         setupLyricColorSelector(view);
+        setupLyricSize(view);
+        setupTitleSize(view);
         setupLyricFollowCoverSwitch(view);
         setupUpdatePushSwitch(view);
 
-        applyTopInset(rootScroll);
+        setupHeadBarInset(view);
 
         // 比例缩放：布局完成后应用，尺寸变化（悬浮窗/分屏）时重应用
         view.post(() -> { if (isAdded()) applyPortraitScaling(); });
@@ -293,6 +311,7 @@ public class SettingsFragment extends BaseFloatFragment {
         dynamicBgView = view.findViewById(R.id.dynamic_bg_view);
         tvTitle = view.findViewById(R.id.tv_title);
         topBar = view.findViewById(R.id.top_bar);
+        headBar = view.findViewById(R.id.head_bar);
         dividerTop = view.findViewById(R.id.divider_top);
         dividerMid = view.findViewById(R.id.divider_mid);
         dividerMid2 = view.findViewById(R.id.divider_mid2);
@@ -302,6 +321,11 @@ public class SettingsFragment extends BaseFloatFragment {
         dividerMid6 = view.findViewById(R.id.divider_mid6);
         dividerMid7 = view.findViewById(R.id.divider_mid7);
         dividerMid8 = view.findViewById(R.id.divider_mid8);
+        dividerLyricSize = view.findViewById(R.id.divider_lyric_size);
+        dividerTitleSize = view.findViewById(R.id.divider_title_size);
+        // 歌词/歌名大小行内的横竖组分隔竖线：颜色随分隔线同设
+        divLyricSizeGroups = view.findViewById(R.id.div_lyric_size_groups);
+        divTitleSizeGroups = view.findViewById(R.id.div_title_size_groups);
         btnBack = view.findViewById(R.id.btn_back);
         btnHelp = view.findViewById(R.id.btn_help);
         btnHelp.setOnClickListener(v -> {
@@ -337,9 +361,12 @@ public class SettingsFragment extends BaseFloatFragment {
             dynamicBgView.setGradientEnabled(false);
             dynamicBgView.setTintColor(ThemeColors.getDominantColor());
             rootScroll.setBackgroundColor(0x00000000);
+            // 吸顶返回行：动态背景上叠高不透遮罩，防止滚动内容透字
+            if (headBar != null) headBar.setBackgroundColor(isNightMode ? 0xF2181A22 : 0xF2EDF0F2);
         } else {
             dynamicBgView.setVisibility(View.GONE);
             rootScroll.setBackground(ThemeColors.bgGradient(isNightMode));
+            if (headBar != null) headBar.setBackgroundColor(isNightMode ? ThemeColors.nightBg() : ThemeColors.dayBg());
         }
         int tc = titleColor();
         int ts = secondaryColor();
@@ -349,13 +376,17 @@ public class SettingsFragment extends BaseFloatFragment {
         tvTitle.setTextColor(tc);
         // 刷新所有标题（含壁纸选择行：可操作项，与扫描按钮同用标题色）
         TextView[] titles = {tvNightTitle, tvAutoThemeTitle, tvStyleTitle, tvBgSkinTitle, tvEffectWallpaperTitle, rowPickWallpaper, tvFloatTitle, tvSpectrumTitle,
-                tvLyricTitle, tvScanTitle, tvStoragePermTitle, btnStoragePerm, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle,                 tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvAutoHideControlsTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle,
+                tvLyricTitle, tvLyricSizeTitle, tvTitleSizeTitle, tvScanTitle, tvStoragePermTitle, btnStoragePerm, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle,                 tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvAutoHideControlsTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle,
                 cbClearMusic, cbClearCover, cbClearLyric};
         for (TextView t : titles) if (t != null) t.setTextColor(tc);
         applyCheckBoxTint(cbClearMusic, cbClearCover, cbClearLyric);
         // 刷新所有描述
         TextView[] descs = {tvNightDesc, tvAutoThemeDesc, tvStyleDesc, tvBgSkinDesc, tvEffectWallpaperDesc, tvFloatDesc, tvSpectrumDesc,
-                tvLyricDesc, tvScanDesc, tvStoragePermDesc, btnDayReset, btnNightReset, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc,                 tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvAutoHideControlsDesc, tvLyricFollowDesc, tvClearCacheDesc};
+                tvLyricDesc, tvLyricSizeDesc, tvTitleSizeDesc, tvLyricSizeLandLabel, tvLyricSizePortraitLabel, tvLyricSizeLandValue, tvLyricSizePortraitValue,
+                btnLyricSizeLandMinus, btnLyricSizeLandPlus, btnLyricSizePortraitMinus, btnLyricSizePortraitPlus,
+                tvTitleSizeLandLabel, tvTitleSizePortraitLabel, tvTitleSizeLandValue, tvTitleSizePortraitValue,
+                btnTitleSizeLandMinus, btnTitleSizeLandPlus, btnTitleSizePortraitMinus, btnTitleSizePortraitPlus,
+                tvScanDesc, tvStoragePermDesc, btnDayReset, btnNightReset, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc,                 tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvAutoHideControlsDesc, tvLyricFollowDesc, tvClearCacheDesc};
         for (TextView d : descs) if (d != null) d.setTextColor(ts);
         // 时间选择行文字
         TextView[] timeTexts = {tvDayStartLabel, tvDayStartValue, tvTimeSeparator, tvNightStartLabel, tvNightStartValue};
@@ -367,8 +398,11 @@ public class SettingsFragment extends BaseFloatFragment {
         // 歌词动效壁纸 tab 颜色与状态文案
         updateWallpaperTabColors();
         updateWallpaperStatusText();
-        View[] dividers = {dividerTop, dividerMid, dividerMid2, dividerMid3, dividerMid4, dividerMid5, dividerMid6, dividerMid7, dividerMid8};
+        View[] dividers = {dividerTop, dividerMid, dividerMid2, dividerMid3, dividerMid4, dividerMid5, dividerMid6, dividerMid7, dividerMid8, dividerLyricSize, dividerTitleSize};
         for (View d : dividers) d.setBackgroundColor(divColor);
+        // 歌词/歌名大小行内的横竖组分隔竖线：颜色随分隔线同设
+        if (divLyricSizeGroups != null) divLyricSizeGroups.setBackgroundColor(divColor);
+        if (divTitleSizeGroups != null) divTitleSizeGroups.setBackgroundColor(divColor);
         if (dynamicBgEnabled) {
             // 动态模式：图标用黑白
             if (isNightMode) {
@@ -1235,6 +1269,149 @@ public class SettingsFragment extends BaseFloatFragment {
         });
     }
 
+    /**
+     * 歌词大小：横屏 / 竖屏各一组 ±5% 档位（-50% ~ +50%）。
+     * 值存 "theme" prefs（与歌词颜色同库），LyricView 算字号时按当前方向读取；
+     * 轮播横屏的场景字号公式同样读横屏键。改动即时写库，无需「确定」。
+     */
+    private void setupLyricSize(View view) {
+        tvLyricSizeTitle = view.findViewById(R.id.tv_lyric_size_title);
+        tvLyricSizeDesc = view.findViewById(R.id.tv_lyric_size_desc);
+        tvLyricSizeLandLabel = view.findViewById(R.id.tv_lyric_size_land_label);
+        tvLyricSizePortraitLabel = view.findViewById(R.id.tv_lyric_size_portrait_label);
+        tvLyricSizeLandValue = view.findViewById(R.id.tv_lyric_size_land_value);
+        tvLyricSizePortraitValue = view.findViewById(R.id.tv_lyric_size_portrait_value);
+        btnLyricSizeLandMinus = view.findViewById(R.id.btn_lyric_size_land_minus);
+        btnLyricSizeLandPlus = view.findViewById(R.id.btn_lyric_size_land_plus);
+        btnLyricSizePortraitMinus = view.findViewById(R.id.btn_lyric_size_portrait_minus);
+        btnLyricSizePortraitPlus = view.findViewById(R.id.btn_lyric_size_portrait_plus);
+
+        applyItemTheme(tvLyricSizeTitle, tvLyricSizeDesc);
+        int ts = secondaryColor();
+        for (TextView t : new TextView[]{tvLyricSizeLandValue, tvLyricSizePortraitValue,
+                tvLyricSizeLandLabel, tvLyricSizePortraitLabel}) {
+            if (t != null) t.setTextColor(ts);
+        }
+        for (TextView b : new TextView[]{btnLyricSizeLandMinus, btnLyricSizeLandPlus,
+                btnLyricSizePortraitMinus, btnLyricSizePortraitPlus}) {
+            if (b != null) b.setTextColor(ts);
+        }
+
+        SharedPreferences themePrefs = requireContext().getSharedPreferences("theme", Context.MODE_PRIVATE);
+        bindLyricSizeRow(themePrefs, true);
+        bindLyricSizeRow(themePrefs, false);
+
+        btnLyricSizeLandMinus.setOnClickListener(v -> stepLyricSize(themePrefs, true, -5));
+        btnLyricSizeLandPlus.setOnClickListener(v -> stepLyricSize(themePrefs, true, 5));
+        btnLyricSizePortraitMinus.setOnClickListener(v -> stepLyricSize(themePrefs, false, -5));
+        btnLyricSizePortraitPlus.setOnClickListener(v -> stepLyricSize(themePrefs, false, 5));
+    }
+
+    /** 歌词字号档位步进（5% 一档，±50% 封顶） */
+    private void stepLyricSize(SharedPreferences themePrefs, boolean landscape, int delta) {
+        stepScaleRow(themePrefs, landscape, delta,
+                com.jingxin.jingxinmusic.view.LyricView.PREF_LYRIC_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.LyricView.PREF_LYRIC_SCALE_PORTRAIT,
+                this::bindLyricSizeRow);
+    }
+
+    /** 通用档位步进：按 key 写库后回调刷新行（歌词/歌名共用） */
+    private void stepScaleRow(SharedPreferences prefs, boolean landscape, int delta,
+                              String keyLand, String keyPortrait,
+                              java.util.function.BiConsumer<SharedPreferences, Boolean> rebind) {
+        String key = landscape ? keyLand : keyPortrait;
+        int cur = prefs.getInt(key, 0);
+        int next = Math.max(-LYRIC_SIZE_LIMIT, Math.min(LYRIC_SIZE_LIMIT, cur + delta));
+        if (next != cur) prefs.edit().putInt(key, next).apply();
+        rebind.accept(prefs, landscape);
+    }
+
+    /** 刷新歌词一行：数值文案 + 两端按钮置灰（到界不可再进退） */
+    private void bindLyricSizeRow(SharedPreferences themePrefs, boolean landscape) {
+        bindScaleRow(themePrefs, landscape,
+                com.jingxin.jingxinmusic.view.LyricView.PREF_LYRIC_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.LyricView.PREF_LYRIC_SCALE_PORTRAIT,
+                tvLyricSizeLandValue, tvLyricSizePortraitValue,
+                btnLyricSizeLandMinus, btnLyricSizeLandPlus,
+                btnLyricSizePortraitMinus, btnLyricSizePortraitPlus);
+    }
+
+    /** 刷新歌名一行（结构同歌词） */
+    private void bindTitleSizeRow(SharedPreferences themePrefs, boolean landscape) {
+        bindScaleRow(themePrefs, landscape,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_PORTRAIT,
+                tvTitleSizeLandValue, tvTitleSizePortraitValue,
+                btnTitleSizeLandMinus, btnTitleSizeLandPlus,
+                btnTitleSizePortraitMinus, btnTitleSizePortraitPlus);
+    }
+
+    /** 通用行刷新：数值文案 + 按钮置灰（歌词/歌名共用） */
+    private void bindScaleRow(SharedPreferences prefs, boolean landscape,
+                              String keyLand, String keyPortrait,
+                              TextView valueLand, TextView valuePortrait,
+                              TextView minusLand, TextView plusLand,
+                              TextView minusPortrait, TextView plusPortrait) {
+        int pct = prefs.getInt(landscape ? keyLand : keyPortrait, 0);
+        TextView value = landscape ? valueLand : valuePortrait;
+        TextView minus = landscape ? minusLand : minusPortrait;
+        TextView plus = landscape ? plusLand : plusPortrait;
+        if (value != null) value.setText(pct > 0 ? "+" + pct + "%" : pct + "%");
+        setSizeButtonEnabled(minus, pct > -LYRIC_SIZE_LIMIT);
+        setSizeButtonEnabled(plus, pct < LYRIC_SIZE_LIMIT);
+    }
+
+    /**
+     * 歌名大小：与歌词大小同构（横竖屏各一组 ±5%，±50% 封顶）。
+     * 值存 theme prefs，各风格页 TitleScene 字号乘系数；歌手名跟歌名联动。
+     */
+    private void setupTitleSize(View view) {
+        tvTitleSizeTitle = view.findViewById(R.id.tv_title_size_title);
+        tvTitleSizeDesc = view.findViewById(R.id.tv_title_size_desc);
+        tvTitleSizeLandLabel = view.findViewById(R.id.tv_title_size_land_label);
+        tvTitleSizePortraitLabel = view.findViewById(R.id.tv_title_size_portrait_label);
+        tvTitleSizeLandValue = view.findViewById(R.id.tv_title_size_land_value);
+        tvTitleSizePortraitValue = view.findViewById(R.id.tv_title_size_portrait_value);
+        btnTitleSizeLandMinus = view.findViewById(R.id.btn_title_size_land_minus);
+        btnTitleSizeLandPlus = view.findViewById(R.id.btn_title_size_land_plus);
+        btnTitleSizePortraitMinus = view.findViewById(R.id.btn_title_size_portrait_minus);
+        btnTitleSizePortraitPlus = view.findViewById(R.id.btn_title_size_portrait_plus);
+
+        applyItemTheme(tvTitleSizeTitle, tvTitleSizeDesc);
+        int ts = secondaryColor();
+        for (TextView t : new TextView[]{tvTitleSizeLandValue, tvTitleSizePortraitValue,
+                tvTitleSizeLandLabel, tvTitleSizePortraitLabel}) {
+            if (t != null) t.setTextColor(ts);
+        }
+        for (TextView b : new TextView[]{btnTitleSizeLandMinus, btnTitleSizeLandPlus,
+                btnTitleSizePortraitMinus, btnTitleSizePortraitPlus}) {
+            if (b != null) b.setTextColor(ts);
+        }
+
+        SharedPreferences themePrefs = requireContext().getSharedPreferences("theme", Context.MODE_PRIVATE);
+        bindTitleSizeRow(themePrefs, true);
+        bindTitleSizeRow(themePrefs, false);
+
+        btnTitleSizeLandMinus.setOnClickListener(v -> stepScaleRow(themePrefs, true, -5,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_PORTRAIT, this::bindTitleSizeRow));
+        btnTitleSizeLandPlus.setOnClickListener(v -> stepScaleRow(themePrefs, true, 5,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_PORTRAIT, this::bindTitleSizeRow));
+        btnTitleSizePortraitMinus.setOnClickListener(v -> stepScaleRow(themePrefs, false, -5,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_PORTRAIT, this::bindTitleSizeRow));
+        btnTitleSizePortraitPlus.setOnClickListener(v -> stepScaleRow(themePrefs, false, 5,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_LANDSCAPE,
+                com.jingxin.jingxinmusic.view.SongTitleBar.PREF_TITLE_SCALE_PORTRAIT, this::bindTitleSizeRow));
+    }
+
+    private void setSizeButtonEnabled(TextView btn, boolean enabled) {
+        if (btn == null) return;
+        btn.setEnabled(enabled);
+        btn.setAlpha(enabled ? 1f : 0.35f);
+    }
+
     /** 高亮色跟随封面开关：开=封面取色主线（双皮肤统一），关=自定义高亮色 */
     private void setupLyricFollowCoverSwitch(View view) {
         switchLyricFollowCover = view.findViewById(R.id.switch_lyric_follow_cover);
@@ -1252,6 +1429,36 @@ public class SettingsFragment extends BaseFloatFragment {
                     isChecked ? "高亮配色已跟随封面" : "已使用自定义高亮颜色",
                     Toast.LENGTH_SHORT).show();
         });
+    }
+
+    // ==================== 吸顶返回行 ====================
+
+    /** 吸顶返回行：状态栏 inset 交给头部，ScrollView 顶部让出头部高度 */
+    private void setupHeadBarInset(View root) {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                topInset = insets.getInsets(android.view.WindowInsets.Type.systemBars()).top;
+            } else {
+                topInset = insets.getSystemWindowInsetTop();
+            }
+            headTopInset = Math.max(0, topInset);
+            v.post(this::applyHeadBarInset);
+            return insets;
+        });
+    }
+
+    /** 头部（含状态栏 inset）占位高度 -> ScrollView 顶部留白；缩放后需重算 */
+    private void applyHeadBarInset() {
+        if (mRootView == null || headBar == null || rootScroll == null || topBar == null || dividerTop == null) return;
+        int topInset = Math.max(0, headTopInset);
+        headBar.setPadding(headBar.getPaddingLeft(), topInset, headBar.getPaddingRight(), headBar.getPaddingBottom());
+        int contentH = topBar.getHeight() > 0 ? topBar.getHeight() : dpScaled(48);
+        contentH += dividerTop.getHeight() > 0 ? dividerTop.getHeight() : dpScaled(1);
+        ViewGroup.MarginLayoutParams dlp = (ViewGroup.MarginLayoutParams) dividerTop.getLayoutParams();
+        contentH += dlp.topMargin + dlp.bottomMargin;
+        rootScroll.setPadding(rootScroll.getPaddingLeft(), topInset + contentH,
+                rootScroll.getPaddingRight(), rootScroll.getPaddingBottom());
     }
 
     // ==================== 比例缩放（高分辨率车机适配） ====================
@@ -1316,7 +1523,7 @@ public class SettingsFragment extends BaseFloatFragment {
         int itemPad = dpScaled(12);
         int[] itemIds = {R.id.item_scan_music, R.id.item_storage_permission, R.id.item_night_mode,
                 R.id.item_auto_theme, R.id.item_style, R.id.item_bg_skin, R.id.item_float_window, R.id.item_spectrum,
-                R.id.item_auto_resume, R.id.item_local_cover, R.id.item_local_lyric, R.id.item_lyric_color,
+                R.id.item_auto_resume, R.id.item_local_cover, R.id.item_local_lyric, R.id.item_lyric_color, R.id.item_lyric_size, R.id.item_title_size,
                 R.id.item_volume_normalize, R.id.item_boot_auto_start, R.id.item_auto_hide_controls, R.id.item_clear_cache};
         for (int id : itemIds) {
             View item = mRootView.findViewById(id);
@@ -1325,12 +1532,12 @@ public class SettingsFragment extends BaseFloatFragment {
 
         // 条目标题 16sp、描述 12sp（含描述上边距 2dp）
         TextView[] titles = {tvScanTitle, tvStoragePermTitle, tvNightTitle, tvAutoThemeTitle, tvStyleTitle,
-                tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvAutoResumeTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvLyricTitle,
+                tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvAutoResumeTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvLyricTitle, tvLyricSizeTitle, tvTitleSizeTitle,
                 tvClearCacheTitle,
                 cbClearMusic, cbClearCover, cbClearLyric,
                 tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvAutoHideControlsTitle};
         TextView[] descs = {tvScanDesc, tvStoragePermDesc, tvNightDesc, tvAutoThemeDesc, tvStyleDesc,
-                tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvAutoResumeDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvLyricDesc,
+                tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvAutoResumeDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvLyricDesc, tvLyricSizeDesc, tvTitleSizeDesc,
                 tvClearCacheDesc,
                 tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvAutoHideControlsDesc};;
         float titleSize = spScaled(16);
@@ -1354,8 +1561,18 @@ public class SettingsFragment extends BaseFloatFragment {
         // 操作文字 14sp：扫描/去授权、时间选择行、白天/夜间标签
         float actionSize = spScaled(14);
         TextView[] actions = {btnScan, btnStoragePerm, tvDayStartLabel, tvDayStartValue, tvTimeSeparator,
-                tvNightStartLabel, tvNightStartValue};
+                tvNightStartLabel, tvNightStartValue, tvLyricSizeLandLabel, tvLyricSizePortraitLabel,
+                tvLyricSizeLandValue, tvLyricSizePortraitValue,
+                tvTitleSizeLandLabel, tvTitleSizePortraitLabel, tvTitleSizeLandValue, tvTitleSizePortraitValue};
         for (TextView a : actions) if (a != null) a.setTextSize(TypedValue.COMPLEX_UNIT_PX, actionSize);
+        // 歌词/歌名大小 ± 按钮：18sp 基准
+        float sizeBtnText = spScaled(18);
+        for (TextView b : new TextView[]{btnLyricSizeLandMinus, btnLyricSizeLandPlus,
+                btnLyricSizePortraitMinus, btnLyricSizePortraitPlus,
+                btnTitleSizeLandMinus, btnTitleSizeLandPlus,
+                btnTitleSizePortraitMinus, btnTitleSizePortraitPlus}) {
+            if (b != null) b.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizeBtnText);
+        }
         TextView tvDayLabel = mRootView.findViewById(R.id.tv_day_label);
         TextView tvNightLabel = mRootView.findViewById(R.id.tv_night_label);
         if (tvDayLabel != null) tvDayLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, actionSize);
@@ -1425,5 +1642,8 @@ public class SettingsFragment extends BaseFloatFragment {
                 sw.setLayoutParams(p);
             }
         }
+
+        // 头部高度随缩放变化，重算吸顶栏占位
+        applyHeadBarInset();
     }
 }

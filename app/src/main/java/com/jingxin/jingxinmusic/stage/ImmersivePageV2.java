@@ -3,6 +3,7 @@ package com.jingxin.jingxinmusic.stage;
 import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -89,6 +90,37 @@ public class ImmersivePageV2 extends StagePage {
         return true;
     };
 
+    // ===== 点屏唤出侧栏（控制区常显态下侧栏的独立唤出入口，对齐标准页） =====
+    private float tapDownX, tapDownY;
+
+    /** 唤出侧栏：精简隐藏态交给触摸层恢复逻辑；其余状态点屏直接展开，已可见则恢复淡出透明度 */
+    private void revealSideBarOnTap() {
+        if (controlsHidden) return;
+        PlayerSideBar t = h.isLandscapeMode ? topBarViewL : topBarView;
+        if (t == null) return;
+        if (t.getVisibility() == View.VISIBLE) t.restoreAlpha();
+        else t.setVisibility(View.VISIBLE);
+    }
+
+    /** 单击判定：抬手位移在阈值内视为点屏（滑动手势不唤出）；返回 false 不消费事件 */
+    private final View.OnTouchListener tapReveal = (v, e) -> {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                tapDownX = e.getX();
+                tapDownY = e.getY();
+                break;
+            case MotionEvent.ACTION_UP:
+                float slop = 12 * h.density;
+                if (Math.abs(e.getX() - tapDownX) < slop && Math.abs(e.getY() - tapDownY) < slop) {
+                    revealSideBarOnTap();
+                }
+                break;
+            default:
+                break;
+        }
+        return false;
+    };
+
     private boolean hasCoverImage = false;
     private boolean spectrumHidden = false;
     private int coverColorsTop, coverColorsBottom;
@@ -119,6 +151,9 @@ public class ImmersivePageV2 extends StagePage {
         // 页面长按=添加到歌单
         portraitRoot.setOnLongClickListener(pageLongPress);
         landscapeRoot.setOnLongClickListener(pageLongPress);
+        // 点屏唤出侧栏（空白区，不消费事件；滑动不触发）
+        portraitRoot.setOnTouchListener(tapReveal);
+        landscapeRoot.setOnTouchListener(tapReveal);
         installed = true;
     }
 
@@ -212,6 +247,8 @@ public class ImmersivePageV2 extends StagePage {
                     ? LyricView.DisplayMode.MULTI_LINE : LyricView.DisplayMode.DOUBLE_LINE);
             applyLyricModeConverge(land);
         });
+        // 点歌词同样唤出侧栏（不消费事件，切模式语义保留）
+        ly.setOnTouchListener(tapReveal);
 
         // 进度条：拖动回调转发宿主（沉浸页漏接 setListener 曾致进度条拖不动，只订阅了显示）
         pp.setListener(new ProgressPanel.Listener() {
@@ -233,6 +270,7 @@ public class ImmersivePageV2 extends StagePage {
         touchLayer.setOnLongClickListener(pageLongPress);
         View coverView = land ? (View) coverL : (View) coverTop;
         coverView.setOnLongClickListener(pageLongPress);
+        coverView.setOnTouchListener(tapReveal); // 点封面同时唤出侧栏
     }
 
     private PlayerStateHub hubRef() {
@@ -267,6 +305,8 @@ public class ImmersivePageV2 extends StagePage {
         auroraSkin = hb.getBgSkinMode() == 1;
         playing = hb.isPlaying();
         if (actions != null) applyControlsHidden(actions.isControlsHidden());
+        // 歌词字号档位可能刚在设置页改过：进页重算一次
+        refreshLyricSizes();
         // 进入播放页侧栏默认隐藏（呼出规则不变：点屏呼出/精简模式恢复时照旧弹出）
         if (!wasActive) {
             topBarView.hideImmediately();
@@ -630,6 +670,18 @@ public class ImmersivePageV2 extends StagePage {
         }
     }
 
+    /** 歌词/歌名字号档位变更后重算（本页自持 enter，不入基类） */
+    @Override
+    public void refreshLyricSizes() {
+        if (lyric != null) lyric.refreshTextSize();
+        if (lyricL != null) lyricL.refreshTextSize();
+        // 歌名字号由 TitleScene 公式给出：重跑当前方向 layout
+        if (installed && lastWidth > 0 && lastHeight > 0) {
+            if (h.isLandscapeMode) layoutLandscapeImpl(lastWidth, lastHeight);
+            else layoutPortraitImpl(lastWidth, lastHeight);
+        }
+    }
+
     public void setControlsHiddenFromHost(boolean hidden) {
         applyControlsHidden(hidden);
     }
@@ -673,6 +725,8 @@ public class ImmersivePageV2 extends StagePage {
 
     /** 竖屏：43% 封面层 + 标题推至遮罩分界（公式对齐旧 updateImmersiveLyricMargin） */
     private void layoutPortraitImpl(int width, int height) {
+        // 歌词方向标记：歌词视图是扁宽条，自身宽高比不可靠，字号档位按页面方向取
+        lyric.setLandscapeMode(false);
         topBarView.applyGeometry(width, height, false, h.density, h.systemTopInset);
         control.applyGeometry(height, width, false);
         control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
@@ -685,10 +739,12 @@ public class ImmersivePageV2 extends StagePage {
         cp.height = (int) (height * 0.43f);
         coverTop.setLayoutParams(cp);
 
-        // 标题推至遮罩实底分界：43%
+        // 标题推至遮罩实底分界：43%；乘用户歌名档位（竖屏键）
         int maskDivider = (int) (height * 0.43f);
         title.applyScene(new SongTitleBar.TitleScene(
-                width * 0.048f, 0.7f, maskDivider, true));
+                width * 0.048f
+                        * SongTitleBar.titleScale(title.getContext(), false),
+                0.7f, maskDivider, true));
         mask.setFullScreenMode(false);
         mask.setLandscapeMode(false);
 
@@ -701,6 +757,7 @@ public class ImmersivePageV2 extends StagePage {
 
     /** 横屏：65/35 分栏（XML 固化）+ 标题公式 + 频谱 */
     private void layoutLandscapeImpl(int width, int height) {
+        lyricL.setLandscapeMode(true);
         topBarViewL.applyGeometry(width, height, true, h.density, h.systemTopInset);
         controlL.applyGeometry(height, width, true);
         controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
@@ -708,7 +765,9 @@ public class ImmersivePageV2 extends StagePage {
         int infoWidth = (int) (width * 0.55f);
         int topBarBelow = h.systemTopInset + (int) (h.density * 8); // 侧边栏化：内容从屏顶起
         titleL.applyScene(new SongTitleBar.TitleScene(
-                infoWidth * 0.048f, 0.7f, topBarBelow, true));
+                infoWidth * 0.048f
+                        * SongTitleBar.titleScale(titleL.getContext(), true),
+                0.7f, topBarBelow, true));
 
         // 封面列：全高跨屏（页面根子级），宽 45% 屏宽右贴边（旧版 35%，加宽封面）；旧 applyLandscapeImmersiveCover 同源
         int coverWidth = (int) (width * 0.45f);

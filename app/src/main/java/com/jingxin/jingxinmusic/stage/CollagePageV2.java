@@ -287,6 +287,10 @@ private void revealTopBar() {
         if (hidden) hideTopBars();
     }
 
+    /** 点屏唤出侧栏：拼贴页自带空点呼出+3.5s 自隐藏，关闭基类点屏唤出，避免两套机制并存 */
+    @Override
+    protected boolean enableTapRevealSideBar() { return false; }
+
     private static void setGone(View... views) {
         for (View v : views) { if (v != null) v.setVisibility(View.GONE); }
     }

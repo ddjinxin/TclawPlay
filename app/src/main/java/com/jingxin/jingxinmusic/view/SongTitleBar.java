@@ -94,6 +94,21 @@ public class SongTitleBar extends LinearLayout {
         }
     }
 
+    // ===== 用户歌名档位（设置页「歌名大小」：横竖屏各自一个，5% 步进，±50% 封顶） =====
+    public static final String PREF_TITLE_SCALE_LANDSCAPE = "title_scale_landscape";
+    public static final String PREF_TITLE_SCALE_PORTRAIT = "title_scale_portrait";
+
+    /** 读取歌名档位百分比（-50..50）：按方向取对应键 */
+    public static int getTitleScalePercent(android.content.Context ctx, boolean landscape) {
+        return ctx.getSharedPreferences("theme", android.content.Context.MODE_PRIVATE)
+                .getInt(landscape ? PREF_TITLE_SCALE_LANDSCAPE : PREF_TITLE_SCALE_PORTRAIT, 0);
+    }
+
+    /** 当前方向歌名系数（1.0 = 未调整）：页面 layout 时乘在字号上 */
+    public static float titleScale(android.content.Context ctx, boolean landscape) {
+        return 1f + getTitleScalePercent(ctx, landscape) / 100f;
+    }
+
     /** 应用排布参数（组件自理：字号/对齐/margin 全部内部设置） */
     public void applyScene(TitleScene scene) {
         if (scene == null) return;

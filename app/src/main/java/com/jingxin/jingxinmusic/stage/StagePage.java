@@ -66,6 +66,9 @@ public abstract class StagePage {
     /** 收藏/下载键附加态变化刷新（无控制条页用空桩） */
     public void notifyControlExtrasChanged() {}
 
+    /** 歌词字号档位变化后重算（无歌词页空桩；从设置页返回时由宿主统一调度） */
+    public void refreshLyricSizes() {}
+
     /** 频谱样式同步到页自持实例（无频谱页用空桩） */
     public void applySpectrumStyle(int style) {}
 

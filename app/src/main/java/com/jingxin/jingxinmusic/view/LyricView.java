@@ -68,6 +68,9 @@ public class LyricView extends View {
     private float textSizeCurrent = 48f;
     private float textSizeKaraoke = 60f;
     private float maxTextSizeForHeight = Float.MAX_VALUE;  // 高度约束上限（横屏低高度时由 Scene 设置）
+    /** 页面告知的方向（true=横屏）；未告知时回退到自身宽高比判断 */
+    private boolean landscapeKnown = false;
+    private boolean landscapeFlag = false;
     private float maxLyricAreaHeight = Float.MAX_VALUE;   // 歌词区域可用像素高度（横屏低高度时由 Scene 设置）
     private boolean sceneSizingActive = false;            // Scene 直接控制字号时为 true，跳过内部计算
     private int horizontalMarginPx = 0;                    // 左右 margin 之和（像素），竖屏字号基数需加回与歌名对齐
@@ -138,6 +141,28 @@ public class LyricView extends View {
     private static final float TEXT_SIZE_NORMAL_RATIO = 0.036f;
     private static final float TEXT_SIZE_CURRENT_RATIO = 0.048f;
     private static final float TEXT_SIZE_KARAOKE_RATIO = 0.06f;
+
+    // ===== 用户字号档位（设置页「歌词大小」：横竖屏各自一个，5% 步进，±50% 封顶） =====
+    public static final String PREF_LYRIC_SCALE_LANDSCAPE = "lyric_scale_landscape";
+    public static final String PREF_LYRIC_SCALE_PORTRAIT = "lyric_scale_portrait";
+
+    /** 读取字号档位百分比（-50..50）：按方向取对应键，悬浮窗按悬浮区方向判 */
+    public static int getLyricScalePercent(Context ctx, boolean landscape) {
+        return ctx.getSharedPreferences("theme", Context.MODE_PRIVATE)
+                .getInt(landscape ? PREF_LYRIC_SCALE_LANDSCAPE : PREF_LYRIC_SCALE_PORTRAIT, 0);
+    }
+
+    /** 当前方向字号系数（1.0 = 未调整）：优先用页面告知的方向，未告知时才按自身宽高比猜 */
+    private float sizeScale() {
+        boolean landscape = landscapeKnown ? landscapeFlag : !isPortraitScreen();
+        return 1f + getLyricScalePercent(getContext(), landscape) / 100f;
+    }
+
+    /** 页面告知当前方向（歌词区是扁宽条，自身宽高比不可靠，必须由页面给） */
+    public void setLandscapeMode(boolean landscape) {
+        this.landscapeFlag = landscape;
+        this.landscapeKnown = true;
+    }
     
     
     // 文本折行相关
@@ -358,15 +383,17 @@ public class LyricView extends View {
         boolean portrait = isPortraitScreen();
         float currentRatio = portrait ? 0.06f : TEXT_SIZE_CURRENT_RATIO;
         float normalRatio = portrait ? 0.045f : TEXT_SIZE_NORMAL_RATIO;
-        textSizeNormal = baseWidth * normalRatio;
-        textSizeCurrent = baseWidth * currentRatio;
-        textSizeKaraoke = baseWidth * TEXT_SIZE_KARAOKE_RATIO;
+        // 用户字号档位：在基准比例上整体乘系数（高度约束压缩以放大后字号为基准）
+        float scale = sizeScale();
+        textSizeNormal = baseWidth * normalRatio * scale;
+        textSizeCurrent = baseWidth * currentRatio * scale;
+        textSizeKaraoke = baseWidth * TEXT_SIZE_KARAOKE_RATIO * scale;
         
         // 高度约束：横屏低高度时由 Scene 设置上限，竖屏不设（MAX_VALUE）
         if (maxTextSizeForHeight < Float.MAX_VALUE) {
-            textSizeCurrent = Math.min(textSizeCurrent, maxTextSizeForHeight);
-            textSizeNormal = Math.min(textSizeNormal, maxTextSizeForHeight * (normalRatio / currentRatio));
-            textSizeKaraoke = Math.min(textSizeKaraoke, maxTextSizeForHeight * 1.25f);
+            textSizeCurrent = Math.min(textSizeCurrent, maxTextSizeForHeight * scale);
+            textSizeNormal = Math.min(textSizeNormal, maxTextSizeForHeight * (normalRatio / currentRatio) * scale);
+            textSizeKaraoke = Math.min(textSizeKaraoke, maxTextSizeForHeight * 1.25f * scale);
         }
         
         // 歌词行间距：不同时间戳行之间的间隔
@@ -388,7 +415,7 @@ public class LyricView extends View {
         
         paintHint.setTextSize(textSizeCurrent);
     }
-    
+
     // ===== StaticLayout 构建 =====
     
     /**
@@ -706,8 +733,9 @@ public class LyricView extends View {
         // 竖屏全屏：当前行 6%、其他行 5%（基数含 margin，与歌名对齐）；横屏全屏与非全屏一致
         boolean portrait = isPortraitScreen();
         float sizeBase = baseWidthForSize();
-        float currentSize = portrait ? sizeBase * 0.06f : textSizeCurrent;
-        float otherSize = portrait ? sizeBase * 0.05f : textSizeNormal;
+        float scale = sizeScale();
+        float currentSize = portrait ? sizeBase * 0.06f * scale : textSizeCurrent;
+        float otherSize = portrait ? sizeBase * 0.05f * scale : textSizeNormal;
         
         // 当前行未确定时，降级为从顶部开始显示歌词，第一行作为当前行高亮
         if (currentLineIndex < 0) {

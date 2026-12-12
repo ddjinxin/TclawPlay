@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -54,6 +55,48 @@ public class StandardPageBase extends StagePage {
         if (actions != null) actions.addToPlaylist();
         return true;
     };
+
+    // ===== 点屏唤出侧栏 =====
+    // 自动隐藏关闭/暂停态：控制区常显，但侧栏进页即隐藏且弹窗后收起，缺独立唤出入口。
+    // 补一条：单击页面任意可点区（歌词/封面/空白）唤出六键侧栏；不消费事件，原单击语义照旧。
+    private float tapDownX, tapDownY;
+
+    /** 当前方向侧栏，无则 null */
+    private PlayerSideBar activeSideBar() {
+        return h.isLandscapeMode ? topBarL : topBar;
+    }
+
+    /** 唤出侧栏：精简隐藏态交给触摸层恢复逻辑；其余状态点屏直接展开，已可见则恢复淡出透明度 */
+    protected void revealSideBarOnTap() {
+        if (controlsHidden) return;
+        PlayerSideBar t = activeSideBar();
+        if (t == null) return;
+        if (t.getVisibility() == View.VISIBLE) t.restoreAlpha();
+        else t.setVisibility(View.VISIBLE);
+    }
+
+    /** 单击判定：抬手位移在阈值内视为点屏（滑动/拖封面不唤出）；返回 false 不消费事件 */
+    private final View.OnTouchListener tapReveal = (v, e) -> {
+        if (!enableTapRevealSideBar()) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                tapDownX = e.getX();
+                tapDownY = e.getY();
+                break;
+            case MotionEvent.ACTION_UP:
+                float slop = 12 * h.density;
+                if (Math.abs(e.getX() - tapDownX) < slop && Math.abs(e.getY() - tapDownY) < slop) {
+                    revealSideBarOnTap();
+                }
+                break;
+            default:
+                break;
+        }
+        return false;
+    };
+
+    /** 点屏唤出侧栏开关（拼贴页自带空点呼出+3.5s 计时，覆写关闭避免两套机制并存） */
+    protected boolean enableTapRevealSideBar() { return true; }
 
 
     // ===== 双 XML 根与视图 =====
@@ -149,6 +192,11 @@ public class StandardPageBase extends StagePage {
         if (enablePageLongPress()) {
             portraitRoot.setOnLongClickListener(pageLongPress);
             landscapeRoot.setOnLongClickListener(pageLongPress);
+        }
+        // 点屏唤出侧栏（空白区，不消费事件；滑动不触发）
+        if (enableTapRevealSideBar()) {
+            portraitRoot.setOnTouchListener(tapReveal);
+            landscapeRoot.setOnTouchListener(tapReveal);
         }
         installed = true;
     }
@@ -286,6 +334,8 @@ public class StandardPageBase extends StagePage {
             LyricView.DisplayMode m = ly.toggleMode();
             applyLyricModeEffect(land);
         });
+        // 点歌词同样唤出侧栏（不消费事件，切模式语义保留）
+        ly.setOnTouchListener(tapReveal);
 
         // 精简模式触摸层：点击恢复控制区（镜像旧 controlsHideTouchLayer 行为）
         touchLayer.setOnClickListener(v -> {
@@ -301,6 +351,7 @@ public class StandardPageBase extends StagePage {
             touchLayer.setOnLongClickListener(pageLongPress);
             View coverView = land ? coverL : cover;
             coverView.setOnLongClickListener(pageLongPress);
+            coverView.setOnTouchListener(tapReveal); // 点封面（启停旋转）同时唤出侧栏
         }
     }
 
@@ -366,6 +417,9 @@ public class StandardPageBase extends StagePage {
 
         // 进入播放页侧栏默认隐藏（呼出规则不变：点屏呼出/精简模式恢复时照旧弹出）
         if (!wasActive) hideSideBarOnEnter();
+
+        // 歌词字号档位可能刚在设置页改过：进页重算一次（横竖切换由 onSizeChanged 自动重算）
+        refreshLyricSizes();
 
         // 横竖切换重入：占位高度此刻可能按旧尺寸算（见 applyLyricModeEffect 守卫注释），
         // 布局收敛后下一帧以真实竖屏高度重申一次，保证标题落位封面下方
@@ -433,6 +487,22 @@ public class StandardPageBase extends StagePage {
     protected void hideSideBarOnEnter() {
         if (topBar != null) topBar.hideImmediately();
         if (topBarL != null) topBarL.hideImmediately();
+    }
+
+    /** 歌词/歌名字号档位变更后重算（从设置页返回/进页时由宿主调度） */
+    @Override
+    public void refreshLyricSizes() {
+        if (lyric != null) lyric.refreshTextSize();
+        if (lyricL != null) lyricL.refreshTextSize();
+        // 歌名字号由各页 TitleScene 公式给出：用上次布局尺寸重放当前方向的 layout 即可
+        relayoutForScaleRefresh();
+    }
+
+    /** 以 lastWidth/lastHeight 重跑当前方向 layout（歌名档位刷新用，尺寸无效则跳过） */
+    protected void relayoutForScaleRefresh() {
+        if (!installed || lastWidth <= 0 || lastHeight <= 0) return;
+        if (h.isLandscapeMode) layoutLandscapeImpl(lastWidth, lastHeight);
+        else layoutPortraitImpl(lastWidth, lastHeight);
     }
 
     /**
@@ -740,14 +810,18 @@ public class StandardPageBase extends StagePage {
 
     /** 竖屏：公式同旧 ClassicPage.layoutPortrait */
     private void layoutPortraitImpl(int width, int height) {
+        // 歌词方向标记：歌词区是扁宽条（1016×720），自身宽高比会误判成横屏，档位必须按页面方向取
+        lyric.setLandscapeMode(false);
         // 顶栏（同 applyButtonMargins 顶栏段：topMargin=系统栏+1%屏高，按钮三档×aspect）
         topBar.applyGeometry(width, height, false, h.density, h.systemTopInset);
         control.applyGeometry(height, width, false);
         control.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
-        // 标题：topMargin=1.6%屏高，字号 0.048×屏宽（歌手×0.7）
+        // 标题：topMargin=1.6%屏高，字号 0.048×屏宽（歌手×0.7）；乘用户歌名档位（竖屏键）
         title.applyScene(new SongTitleBar.TitleScene(
-                width * 0.048f, 0.7f, (int) (height * 0.016f), true));
+                width * 0.048f
+                        * SongTitleBar.titleScale(title.getContext(), false),
+                0.7f, (int) (height * 0.016f), true));
 
         // 封面：25%屏高，顶距 5.6%屏高+系统栏，居中
         int coverSize = (int) (height * 0.25f);
@@ -786,15 +860,18 @@ public class StandardPageBase extends StagePage {
 
     /** 横屏：公式同旧 ClassicPage.layoutLandscape（分栏已固化 XML） */
     private void layoutLandscapeImpl(int width, int height) {
+        lyricL.setLandscapeMode(true);
         topBarL.applyGeometry(width, height, true, h.density, h.systemTopInset);
         controlL.applyGeometry(height, width, true);
         controlL.applyBottomMargin(Math.max(8, (int) (height * 0.01f)) + h.systemBottomInset);
 
-        // 标题：侧边栏化后顶栏不再占顶部，内容从屏顶（系统栏+8dp）起，字号 0.048×65%宽
+        // 标题：侧边栏化后顶栏不再占顶部，内容从屏顶（系统栏+8dp）起，字号 0.048×65%宽；乘用户歌名档位（横屏键）
         int infoWidth = (int) (width * 0.65f);
         int topBarBelow = h.systemTopInset + (int) (h.density * 8);
         titleL.applyScene(new SongTitleBar.TitleScene(
-                infoWidth * 0.048f, 0.7f, topBarBelow, true));
+                infoWidth * 0.048f
+                        * SongTitleBar.titleScale(titleL.getContext(), true),
+                0.7f, topBarBelow, true));
 
         // 封面：70%×右栏宽；居中基准=屏顶起的可视区（侧边栏悬浮左缘不占位）
         int rightPanelWidth = (int) (width * 0.35f);
@@ -806,23 +883,34 @@ public class StandardPageBase extends StagePage {
         applyCoverReflectionLand(coverSize, topBarBelow); // 初值，post 随居中修正
         // 居中公式的 topMargin = 顶栏下沿 + (列高 - 顶栏下沿 - 封面块) / 2，但列高布局后才知，post 修正
         // 封面块含倒影（含倒影的整体视觉居中，否则封面+倒影会整体偏下）
+        // 超宽屏（如 1920×720）：列高被底部三件压缩后小于宽度基尺寸时按列高收缩，
+        // 否则封面(+倒影)下缘被封面列裁剪（经典竖屏截断同源问题的横屏版）
         coverCol.post(() -> {
             int colH = coverCol.getHeight();
             if (colH > 0) {
-                int block = coverSize + reflectionBlockLand(coverSize);
+                int gap = (coverReflectionL != null) ? (int) (h.density * REFLECTION_GAP_DP) : 0;
+                float ratio = (coverReflectionL != null) ? REFLECTION_RATIO_LAND : 0f;
+                int avail = colH - topBarBelow - Math.max(4, (int) (h.density * 4));
+                int capped = (int) ((avail - gap) / (1f + ratio));
+                int effective = coverSize;
+                if (capped > 0 && capped < effective) effective = capped;
+                int block = effective + gap + (int) (effective * ratio);
                 int margin = topBarBelow + Math.max(0, (colH - topBarBelow - block) / 2);
                 FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) coverL.getLayoutParams();
-                if (p.topMargin != margin) {
+                if (p.topMargin != margin || p.width != effective) {
+                    p.width = effective;
+                    p.height = effective;
                     p.topMargin = margin;
                     coverL.setLayoutParams(p);
                 }
-                applyCoverReflectionLand(coverSize, margin); // 倒影跟随封面最终位置
+                applyCoverReflectionLand(effective, margin); // 倒影跟随封面最终位置
                 // 圆环圆心同步封面真实中心
                 int cx = coverCol.getWidth() / 2;
-                int cy = margin + coverSize / 2;
+                int cy = margin + effective / 2;
                 if (cx > 0 && cy > 0) {
                     ringCx = cx;
                     ringCy = cy;
+                    ringSize = effective;
                     applySpectrumRing();
                 }
             }

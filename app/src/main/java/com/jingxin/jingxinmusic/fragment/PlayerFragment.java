@@ -784,6 +784,11 @@ public class PlayerFragment extends BaseFloatFragment {
         }
         // 窗口状态可能已变：立即重算一次；沉浸切换后的窗口挪位由全局布局回调兜底
         refreshTopAvoidance();
+        // 设置页可能改过歌词字号档位：五个风格页统一重算一次（无歌词页空桩）
+        for (com.jingxin.jingxinmusic.stage.StagePage p : new com.jingxin.jingxinmusic.stage.StagePage[]{
+                classicV2Page, immersiveV2Page, recordV2Page, carouselV2Page, galleryV2Page}) {
+            if (p != null) p.refreshLyricSizes();
+        }
         // 从设置页返回时重读背景皮肤和封面风格，切换即时生效
         int savedBgSkin = SettingsFragment.getBgSkin(requireContext());
         int savedCoverStyle = normalizeCoverStyle(requireContext().getSharedPreferences("theme", Context.MODE_PRIVATE).getInt("cover_style", COVER_STYLE_CLASSIC));

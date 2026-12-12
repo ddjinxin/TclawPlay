@@ -208,6 +208,48 @@ public class CarouselPageV2 extends StandardPageBase {
         if (h.isPlaying) startSwayIfNeeded();
     }
 
+    /**
+     * 横屏歌词字号链：歌名×1.2/×0.9 → 乘用户档位（设置页「歌词大小」横屏值）→ 按可用高度压缩。
+     * layout 与从设置页返回时都走此方法，保证只有一处公式。
+     */
+    private void applyLandscapeLyricSizing(int width, int height, int carouselTop) {
+        if (lyricL == null) return;
+        float nameSize = Math.min(width * 0.65f * 0.048f, height * 0.08f * 0.55f);
+        float scale = 1f + LyricView.getLyricScalePercent(lyricL.getContext(), true) / 100f;
+        float lyricTopMargin = Math.max(4, (int) (height * 0.015f));
+        float usedHeight = carouselTop + height * 0.08f + lyricTopMargin
+                + height * 0.08f + height * 0.01f + height * 0.015f + height * 0.03f;
+        float lyricAreaHeight = Math.max(40f, height - usedHeight);
+        float cur = nameSize * 1.2f * scale;
+        float norm = nameSize * 0.9f * scale;
+        float spacing = norm;
+        float total = cur + norm + spacing;
+        if (total > lyricAreaHeight) {
+            spacing = Math.max(norm * 0.3f, lyricAreaHeight - cur - norm);
+            total = cur + norm + spacing;
+        }
+        if (total > lyricAreaHeight) {
+            float shrink = lyricAreaHeight / total;
+            cur *= shrink;
+            norm *= shrink;
+            spacing = lyricAreaHeight - cur - norm;
+        }
+        lyricL.setMaxTextSizeForHeight(Float.MAX_VALUE);
+        lyricL.setMaxLyricAreaHeight(Float.MAX_VALUE);
+        lyricL.setSceneTextSizes(cur, norm, spacing);
+    }
+
+    /** 歌词字号档位变化：横屏走本页场景公式，竖屏走 LyricView 内部公式 */
+    @Override
+    public void refreshLyricSizes() {
+        super.refreshLyricSizes();
+        if (h.isLandscapeMode && lastWidth > 0 && lastHeight > 0) {
+            int carouselTop = h.systemTopInset + Math.max((int) (h.density * 12),
+                    (int) (lastHeight * 0.02f));
+            applyLandscapeLyricSizing(lastWidth, lastHeight, carouselTop);
+        }
+    }
+
     /** 歌词模式锁定（镜像旧 CarouselPage.enter 歌词分支） */
     private void lockLyricMode(boolean landscape) {
         LyricView ly = landscape ? lyricL : lyric;
@@ -316,10 +358,13 @@ public class CarouselPageV2 extends StandardPageBase {
             // 右列/圆形封面强制收起（父类 layoutLandscapeImpl/applyLyricModeEffect 会回置 VISIBLE）
             coverCol.setVisibility(View.GONE);
             coverL.setVisibility(View.GONE);
-            // 标题：压到卡片下方（旧占位公式 topBarH+卡片高，题距 1.5%H；字号双限）
+            // 标题：压到卡片下方（旧占位公式 topBarH+卡片高，题距 1.5%H；字号双限）；乘用户歌名档位（横屏键）
+            // 歌名基数：裸值（不乘档位），供下方歌词公式沿用基线；显示时再乘档位
             float nameSize = Math.min(width * 0.65f * 0.048f, height * 0.08f * 0.55f);
             int nameMargin = carouselTop + carouselAdapterL.getItemHeight() + Math.max(4, (int) (height * 0.015f));
-            titleL.applyScene(new SongTitleBar.TitleScene(nameSize, 0.7f, nameMargin, true));
+            titleL.applyScene(new SongTitleBar.TitleScene(
+                    nameSize * SongTitleBar.titleScale(titleL.getContext(), true),
+                    0.7f, nameMargin, true));
             LinearLayout.LayoutParams artistLp =
                     (LinearLayout.LayoutParams) titleL.artistView().getLayoutParams();
             artistLp.topMargin = Math.max(2, (int) (height * 0.01f));
@@ -331,27 +376,7 @@ public class CarouselPageV2 extends StandardPageBase {
             lyp.gravity = Gravity.CENTER_HORIZONTAL;
             lyp.topMargin = Math.max(4, (int) (height * 0.015f));
             lyricL.setLayoutParams(lyp);
-            lyricL.setMaxTextSizeForHeight(Float.MAX_VALUE);
-            lyricL.setMaxLyricAreaHeight(Float.MAX_VALUE);
-            float lyricTopMargin = Math.max(4, (int) (height * 0.015f));
-            float usedHeight = carouselTop + height * 0.08f + lyricTopMargin
-                    + height * 0.08f + height * 0.01f + height * 0.015f + height * 0.03f;
-            float lyricAreaHeight = Math.max(40f, height - usedHeight);
-            float cur = nameSize * 1.2f;
-            float norm = nameSize * 0.9f;
-            float spacing = norm;
-            float total = cur + norm + spacing;
-            if (total > lyricAreaHeight) {
-                spacing = Math.max(norm * 0.3f, lyricAreaHeight - cur - norm);
-                total = cur + norm + spacing;
-            }
-            if (total > lyricAreaHeight) {
-                float scale = lyricAreaHeight / total;
-                cur *= scale;
-                norm *= scale;
-                spacing = lyricAreaHeight - cur - norm;
-            }
-            lyricL.setSceneTextSizes(cur, norm, spacing);
+            applyLandscapeLyricSizing(width, height, carouselTop);
             // 频谱：旧横屏 0.08H
             android.view.ViewGroup.LayoutParams sp = spectrumL.getLayoutParams();
             sp.height = (int) (height * 0.08f);
@@ -378,7 +403,9 @@ public class CarouselPageV2 extends StandardPageBase {
             ph.height = carouselTopMargin + carouselHeight;
             coverPlaceholder.setLayoutParams(ph);
             title.applyScene(new SongTitleBar.TitleScene(
-                    width * 0.048f, 0.7f, (int) (h.density * 26), true));
+                    width * 0.048f
+                            * SongTitleBar.titleScale(title.getContext(), false),
+                    0.7f, (int) (h.density * 26), true));
         }
     }
 

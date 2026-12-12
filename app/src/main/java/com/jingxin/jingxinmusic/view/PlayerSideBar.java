@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.PorterDuff;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.View;
@@ -56,6 +58,17 @@ public class PlayerSideBar extends LinearLayout {
 
     /** 展开/收缩动画时长 */
     private static final long ANIM_DURATION_MS = 200L;
+    /** 展开静置多久后整体淡出（常显态不遮挡内容）与淡出后透明度 */
+    private static final long FADE_DELAY_MS = 5000L;
+    private static final float FADED_ALPHA = 0.1f;
+    private static final long FADE_DURATION_MS = 300L;
+
+    private final Handler fadeHandler = new Handler(Looper.getMainLooper());
+    /** 静置淡出：仅当仍为可见目标态时执行（收缩中/已隐藏不淡） */
+    private final Runnable fadeRunnable = () -> {
+        if (getVisibility() != View.VISIBLE || pendingVisibility != View.VISIBLE) return;
+        animate().alpha(FADED_ALPHA).setDuration(FADE_DURATION_MS).start();
+    };
 
     public PlayerSideBar(Context context) { this(context, null); }
 
@@ -217,10 +230,34 @@ public class PlayerSideBar extends LinearLayout {
 
     /** 立即隐藏（无收缩动画）：进入播放页默认收起侧栏，避免入场瞬间看到侧栏 */
     public void hideImmediately() {
+        fadeHandler.removeCallbacks(fadeRunnable);
         animate().cancel();
         resetTransform();
         pendingVisibility = View.GONE;
         super.setVisibility(View.GONE);
+    }
+
+    /** 排定静置淡出计时（展开动画落地后调用） */
+    private void scheduleFade() {
+        fadeHandler.removeCallbacks(fadeRunnable);
+        fadeHandler.postDelayed(fadeRunnable, FADE_DELAY_MS);
+    }
+
+    /** 恢复实显并重新计时：点屏/点面板时调用（淡到 10% 后再交互即还原） */
+    public void restoreAlpha() {
+        fadeHandler.removeCallbacks(fadeRunnable);
+        if (getVisibility() != View.VISIBLE) return;
+        if (getAlpha() < 1f) {
+            animate().cancel();
+            resetTransform();
+        }
+        scheduleFade();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        fadeHandler.removeCallbacks(fadeRunnable);
+        super.onDetachedFromWindow();
     }
 
     /** 变换复位（动画取消/结束时把属性归位，避免停在半途） */
@@ -239,8 +276,9 @@ public class PlayerSideBar extends LinearLayout {
             super.setVisibility(visibility);
             return;
         }
-        // 已处于目标态且无进行中的过渡：直接置位
+        // 已处于目标态且无进行中的过渡：直接置位（可见态下重申则恢复淡出透明度）
         if (getVisibility() == visibility && pendingVisibility == visibility) {
+            if (visibility == View.VISIBLE) restoreAlpha();
             super.setVisibility(visibility);
             return;
         }
@@ -254,9 +292,13 @@ public class PlayerSideBar extends LinearLayout {
             setAlpha(0f);
             super.setVisibility(View.VISIBLE);
             animate().scaleX(1f).alpha(1f).setDuration(ANIM_DURATION_MS)
-                    .withEndAction(this::resetTransform);
+                    .withEndAction(() -> {
+                        resetTransform();
+                        scheduleFade(); // 展开后静置 5 秒淡到 10%
+                    });
         } else {
             // 收缩：动画到 0 宽+透明后落位 GONE；若本就不可见则直接置位
+            fadeHandler.removeCallbacks(fadeRunnable);
             if (getVisibility() != View.VISIBLE) {
                 super.setVisibility(visibility);
                 return;
