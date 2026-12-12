@@ -38,6 +38,8 @@ public class RotatingCoverView extends AppCompatImageView {
     private boolean vinylMode = false;
     // 点击封面启停旋转开关（默认开；沉浸横屏矩形封面等场景关闭，点击不再触发旋转）
     private boolean clickToggleEnabled = true;
+    // 每帧旋转回调（经典页封面倒影等镜像件同步角度）
+    private Runnable rotationFrameListener;
     
     // 预制黑胶盘位图
     private Bitmap vinylDiscBitmap = null;
@@ -57,6 +59,8 @@ public class RotatingCoverView extends AppCompatImageView {
         rotationAnimator.setInterpolator(new LinearInterpolator());
         rotationAnimator.addUpdateListener(animation -> {
             currentRotationAngle = (float) animation.getAnimatedValue();
+            // 镜像件同帧跟随，避免倒影与封面错位一帧
+            if (rotationFrameListener != null) rotationFrameListener.run();
             invalidate();
         });
         
@@ -75,6 +79,16 @@ public class RotatingCoverView extends AppCompatImageView {
     /** 点击封面启停旋转开关（false=点击不响应，消费事件不透传） */
     public void setClickToggleEnabled(boolean enabled) {
         this.clickToggleEnabled = enabled;
+    }
+
+    /** 每帧旋转回调（倒影等镜像件同步角度用）；置 null 即解除 */
+    public void setRotationFrameListener(Runnable listener) {
+        this.rotationFrameListener = listener;
+    }
+
+    /** 当前旋转角度（度） */
+    public float getCurrentRotationAngle() {
+        return currentRotationAngle;
     }
     
     private boolean vinylLoadFailed = false;

@@ -20,6 +20,7 @@ import com.jingxin.jingxinmusic.util.BlurUtil;
 import com.jingxin.jingxinmusic.util.CoverColorExtractor;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 import com.jingxin.jingxinmusic.view.AuroraGradientView;
+import com.jingxin.jingxinmusic.view.CircleCoverReflectionView;
 import com.jingxin.jingxinmusic.view.ControlBar;
 import com.jingxin.jingxinmusic.view.LyricView;
 import com.jingxin.jingxinmusic.view.PlayerSideBar;
@@ -73,8 +74,9 @@ public class StandardPageBase extends StagePage {
     protected View coverPlaceholder; // 子类（轮播V2）按旧轮播占位公式重设高度
     protected FrameLayout coverArea;
     protected RotatingCoverView cover;
-    protected SpectrumView spectrumRing;
-    private LinearLayout infoFlow;
+    /** 封面倒影（仅经典页 XML 有此节点；其他风格页为 null，全部相关公式空转） */
+    protected CircleCoverReflectionView coverReflection;
+    protected SpectrumView spectrumRing;    private LinearLayout infoFlow;
     protected SongTitleBar title; protected LyricView lyric;
     protected SpectrumView spectrum;
     private ProgressPanel progress; private ControlBar control;
@@ -85,6 +87,8 @@ public class StandardPageBase extends StagePage {
     private View darkMaskL, hideTouchLayerL;
     protected FrameLayout coverCol;
     protected RotatingCoverView coverL;
+    /** 横屏封面倒影（仅经典页横屏 XML 有此节点） */
+    protected CircleCoverReflectionView coverReflectionL;
     protected SpectrumView spectrumRingL;
     private LinearLayout infoFlowL;
     protected SongTitleBar titleL; protected LyricView lyricL;
@@ -113,6 +117,11 @@ public class StandardPageBase extends StagePage {
 
     // 频谱圆环圆心（layout 时算出，传给 ring 实例）
     private int ringCx, ringCy, ringSize;
+
+    // 封面倒影几何（经典页）：竖屏 0.22、横屏 0.20（横屏封面更小，倒影略收）
+    private static final float REFLECTION_RATIO = 0.22f;
+    private static final float REFLECTION_RATIO_LAND = 0.20f;
+    private static final int REFLECTION_GAP_DP = 2;
     // 最近一次布局尺寸（applyThemeColors 里进度条缩放需要；子类歌词联动后重申几何）
     protected int lastWidth, lastHeight;
 
@@ -160,6 +169,12 @@ public class StandardPageBase extends StagePage {
         hideTouchLayer = portraitRoot.findViewById(R.id.v2_hide_touch_layer);
         coverArea = portraitRoot.findViewById(R.id.v2_cover_area);
         cover = portraitRoot.findViewById(R.id.v2_cover);
+        coverReflection = portraitRoot.findViewById(R.id.v2_cover_reflection);
+        // 倒影跟随封面旋转角度（同帧回调，镜像件不会落后一帧）
+        if (coverReflection != null) {
+            cover.setRotationFrameListener(
+                    () -> coverReflection.setRotationAngle(cover.getCurrentRotationAngle()));
+        }
         spectrumRing = portraitRoot.findViewById(R.id.v2_spectrum_ring);
         coverPlaceholder = portraitRoot.findViewById(R.id.v2_cover_placeholder);
         infoFlow = portraitRoot.findViewById(R.id.v2_info_flow);
@@ -179,6 +194,11 @@ public class StandardPageBase extends StagePage {
         hideTouchLayerL = landscapeRoot.findViewById(R.id.v2_hide_touch_layer_land);
         coverCol = landscapeRoot.findViewById(R.id.v2_cover_col_land);
         coverL = landscapeRoot.findViewById(R.id.v2_cover_land);
+        coverReflectionL = landscapeRoot.findViewById(R.id.v2_cover_reflection_land);
+        if (coverReflectionL != null) {
+            coverL.setRotationFrameListener(
+                    () -> coverReflectionL.setRotationAngle(coverL.getCurrentRotationAngle()));
+        }
         spectrumRingL = landscapeRoot.findViewById(R.id.v2_spectrum_ring_land);
         infoFlowL = landscapeRoot.findViewById(R.id.v2_info_flow_land);
         titleL = landscapeRoot.findViewById(R.id.v2_title_land);
@@ -311,6 +331,7 @@ public class StandardPageBase extends StagePage {
     @Override
     public void enter() {
         if (!installed) return;
+        boolean wasActive = pageActive; // 横竖切换重入保持侧栏当前态，首次进入才默认收起
         pageActive = true;
         boolean landscape = h.isLandscapeMode;
         portraitRoot.setVisibility(landscape ? View.GONE : View.VISIBLE);
@@ -342,6 +363,9 @@ public class StandardPageBase extends StagePage {
         // 必须在 bindXXXState 之后重放：bind 会把顶栏强制 VISIBLE，先放会被冲掉
         // （横竖切换后顶栏隐藏失效的根因）
         applyControlsHidden(actions != null ? actions.isControlsHidden() : controlsHidden);
+
+        // 进入播放页侧栏默认隐藏（呼出规则不变：点屏呼出/精简模式恢复时照旧弹出）
+        if (!wasActive) hideSideBarOnEnter();
 
         // 横竖切换重入：占位高度此刻可能按旧尺寸算（见 applyLyricModeEffect 守卫注释），
         // 布局收敛后下一帧以真实竖屏高度重申一次，保证标题落位封面下方
@@ -403,6 +427,12 @@ public class StandardPageBase extends StagePage {
                 }
             });
         }
+    }
+
+    /** 进入页面默认收起侧栏（无动画）；呼出仍走点屏/精简模式恢复，规则不变 */
+    protected void hideSideBarOnEnter() {
+        if (topBar != null) topBar.hideImmediately();
+        if (topBarL != null) topBarL.hideImmediately();
     }
 
     /**
@@ -527,6 +557,8 @@ public class StandardPageBase extends StagePage {
         RotatingCoverView.CoverStyle style = RotatingCoverView.CoverStyle.CIRCLE;
         cover.setStyle(style);
         coverL.setStyle(style);
+        if (coverReflection != null) coverReflection.setCover(bitmap);
+        if (coverReflectionL != null) coverReflectionL.setCover(bitmap);
         if (playing) { cover.startRotation(); coverL.startRotation(); }
         // 模糊背景：异步生成后由 applyBackgroundState 决定可见性/透明度（线程池借 Fragment executor）
         if (h.executor != null) {
@@ -724,21 +756,22 @@ public class StandardPageBase extends StagePage {
         coverParams.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
         coverParams.topMargin = coverMarginTop;
         cover.setLayoutParams(coverParams);
-        // 封面区容器：高度=顶距+封面（容器从页顶起，封面在容器内再下移顶距；
+        applyCoverReflection(coverSize, coverMarginTop); // 倒影几何（无倒影节点的风格页空转）
+        // 封面区容器：高度=顶距+封面(+倒影块)（容器从页顶起，封面在容器内再下移顶距；
         // 此前漏加顶距导致封面底部被容器裁剪——竖屏圆形下缘截断的根因）
         FrameLayout.LayoutParams areaParams =
                 (FrameLayout.LayoutParams) coverArea.getLayoutParams();
-        areaParams.height = coverMarginTop + coverSize;
+        areaParams.height = portraitCoverBlock(height);
         coverArea.setLayoutParams(areaParams);
         ringCx = width / 2;
         ringCy = coverMarginTop + coverSize / 2;
         ringSize = coverSize;
 
-        // 占位：顶距+封面+题间距（全屏歌词 GONE 由 applyLyricModeEffect 管）
+        // 占位：顶距+封面(+倒影块)+题间距（全屏歌词 GONE 由 applyLyricModeEffect 管）
         boolean isFull = lyric.getDisplayMode() == LyricView.DisplayMode.FULL;
         if (!isFull) {
             LinearLayout.LayoutParams ph = (LinearLayout.LayoutParams) coverPlaceholder.getLayoutParams();
-            ph.height = coverMarginTop + coverSize + (int) (height * 0.016f);
+            ph.height = portraitCoverBlock(height) + (int) (height * 0.016f);
             coverPlaceholder.setVisibility(View.VISIBLE);
             coverPlaceholder.setLayoutParams(ph);
         }
@@ -770,16 +803,20 @@ public class StandardPageBase extends StagePage {
         coverParams.gravity = Gravity.CENTER_HORIZONTAL;
         coverParams.topMargin = topBarBelow;
         coverL.setLayoutParams(coverParams);
-        // 居中公式的 topMargin = 顶栏下沿 + (列高 - 顶栏下沿 - 封面高) / 2，但列高布局后才知，post 修正
+        applyCoverReflectionLand(coverSize, topBarBelow); // 初值，post 随居中修正
+        // 居中公式的 topMargin = 顶栏下沿 + (列高 - 顶栏下沿 - 封面块) / 2，但列高布局后才知，post 修正
+        // 封面块含倒影（含倒影的整体视觉居中，否则封面+倒影会整体偏下）
         coverCol.post(() -> {
             int colH = coverCol.getHeight();
             if (colH > 0) {
-                int margin = topBarBelow + Math.max(0, (colH - topBarBelow - coverSize) / 2);
+                int block = coverSize + reflectionBlockLand(coverSize);
+                int margin = topBarBelow + Math.max(0, (colH - topBarBelow - block) / 2);
                 FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) coverL.getLayoutParams();
                 if (p.topMargin != margin) {
                     p.topMargin = margin;
                     coverL.setLayoutParams(p);
                 }
+                applyCoverReflectionLand(coverSize, margin); // 倒影跟随封面最终位置
                 // 圆环圆心同步封面真实中心
                 int cx = coverCol.getWidth() / 2;
                 int cy = margin + coverSize / 2;
@@ -804,6 +841,62 @@ public class StandardPageBase extends StagePage {
     }
 
     /** 圆环/非圆环频谱定位：圆心传递 + 可见性统一收敛（applySpectrumVisibility） */
+    /**
+     * 竖屏封面区总高（顶距 + 封面 + 倒影块）。
+     * 有倒影节点（经典页）时为倒影预留空间，其他风格页退化为旧值，布局零变化。
+     */
+    private int portraitCoverBlock(int height) {
+        if (height <= 0) return 0;
+        int coverSize = (int) (height * 0.25f);
+        int coverMarginTop = (int) (height * 0.056f) + h.systemTopInset;
+        return coverMarginTop + coverSize + reflectionBlockHeight(coverSize);
+    }
+
+    /** 倒影占位高度（缝隙 + 可见高度），未启用倒影为 0 */
+    private int reflectionBlockHeight(int coverSize) {
+        if (coverReflection == null) return 0;
+        return (int) (h.density * REFLECTION_GAP_DP) + (int) (coverSize * REFLECTION_RATIO);
+    }
+
+    /**
+     * 倒影几何下发：尺寸=封面宽、顶距=封底+缝隙；同时把圆环槽裁回原封面范围
+     * （封面区被倒影撑高后，圆环不再多露一圈，样式观感与加倒影前一致）。
+     */
+    private void applyCoverReflection(int coverSize, int coverMarginTop) {
+        if (coverReflection == null) return;
+        int gap = (int) (h.density * REFLECTION_GAP_DP);
+        int reflH = (int) (coverSize * REFLECTION_RATIO);
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(coverSize, reflH);
+        rp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        rp.topMargin = coverMarginTop + coverSize + gap;
+        coverReflection.setLayoutParams(rp);
+        coverReflection.setCoverGeometry(coverSize, gap);
+        android.view.ViewGroup.LayoutParams rlp = spectrumRing.getLayoutParams();
+        int ringH = coverMarginTop + coverSize;
+        if (rlp.height != ringH) {
+            rlp.height = ringH;
+            spectrumRing.setLayoutParams(rlp);
+        }
+    }
+
+    /** 横屏倒影占位（缝隙 + 可见高度），未启用为 0 */
+    private int reflectionBlockLand(int coverSize) {
+        if (coverReflectionL == null) return 0;
+        return (int) (h.density * REFLECTION_GAP_DP) + (int) (coverSize * REFLECTION_RATIO_LAND);
+    }
+
+    /** 横屏倒影几何下发：尺寸=封面宽、顶距=封底+缝隙（封面居中修正后需重申） */
+    private void applyCoverReflectionLand(int coverSize, int coverTop) {
+        if (coverReflectionL == null) return;
+        int gap = (int) (h.density * REFLECTION_GAP_DP);
+        int reflH = (int) (coverSize * REFLECTION_RATIO_LAND);
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(coverSize, reflH);
+        rp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        rp.topMargin = coverTop + coverSize + gap;
+        coverReflectionL.setLayoutParams(rp);
+        coverReflectionL.setCoverGeometry(coverSize, gap);
+    }
+
     private void applySpectrumRing() {
         spectrumRing.setCoverCenter(ringCx, ringCy, ringSize / 2f);
         spectrumRingL.setCoverCenter(ringCx, ringCy, ringSize / 2f);
@@ -852,6 +945,13 @@ public class StandardPageBase extends StagePage {
         spectrumL.setVisibility(bottomVis);
         spectrumRing.setVisibility(ringVis);
         spectrumRingL.setVisibility(ringVis);
+        // 圆环/扩散圆环/波浪圆环会从封面外沿向外铺开、穿过倒影区，这几种样式下收起倒影
+        if (coverReflection != null) {
+            coverReflection.setVisibility(showRing ? View.GONE : View.VISIBLE);
+        }
+        if (coverReflectionL != null) {
+            coverReflectionL.setVisibility(showRing ? View.GONE : View.VISIBLE);
+        }
         if (showRing && playing) {
             SpectrumView active = h.isLandscapeMode ? spectrumRingL : spectrumRing;
             active.setPlaying(true);
@@ -898,9 +998,7 @@ public class StandardPageBase extends StagePage {
                 int height = portraitRoot.getHeight();
                 if (height <= 0 || height > lastHeight) height = lastHeight;
                 if (height > 0) {
-                    int coverSize = (int) (height * 0.25f);
-                    int coverMarginTop = (int) (height * 0.056f) + h.systemTopInset;
-                    ph.height = coverMarginTop + coverSize + (int) (height * 0.016f);
+                    ph.height = portraitCoverBlock(height) + (int) (height * 0.016f);
                 }
                 coverPlaceholder.setVisibility(View.VISIBLE);
                 coverPlaceholder.setLayoutParams(ph);

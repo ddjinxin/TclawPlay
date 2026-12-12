@@ -152,15 +152,15 @@ public class PlayerSideBar extends LinearLayout {
         float rBack = (height < 700) ? 0.048f : (height <= 1200) ? 0.055f : 0.060f;
         float rBackTop = landscape ? rBack + 0.005f : rBack;
         float aspectFactor = 1f + Math.max(0f, (width / (float) height - 1.78f) / 3f);
-        // 六键统一尺寸 = 返回键尺寸（1.3 倍基准）
-        int size = (int) (height * rBackTop * aspectFactor * 1.3f);
+        // 六键统一尺寸 = 返回键尺寸（1.3 倍基准；竖屏在基准上再收 10%，横屏维持原值）
+        int size = (int) (height * rBackTop * aspectFactor * 1.3f * (landscape ? 1f : 0.9f));
         int padding = (int) (size / 1.3f * 0.15f);
         // 返回键素材为半透明圆底衬+小箭头，视觉比其它实心图标小：
         // 单独减小其内边距，使圆衬直径与其它图标显示区齐平（键框不变）
         int backPadding = (int) (size * 0.075f);
         int pad = (int) (density * 8);
 
-        // 面板：普通态高=80% 页高、六键均布；电台态仅两键紧凑收纳（高度=两键+间隙+内边距，不占满）
+        // 面板：竖屏普通态高=65% 页高（横屏维持 80%）、六键均布；电台态仅两键紧凑收纳（高度=两键+间隙+内边距，不占满）
         int panelW = size + pad * 2;
         int panelH;
         int gap;
@@ -174,7 +174,7 @@ public class PlayerSideBar extends LinearLayout {
         } else {
             visibleCount = 6;
             lastVisible = btnOutfit;
-            panelH = (int) (height * 0.8f);
+            panelH = (int) (height * (landscape ? 0.8f : 0.65f));
             gap = Math.max(0, (panelH - pad * 2 - size * 6) / 5);
         }
 
@@ -214,6 +214,14 @@ public class PlayerSideBar extends LinearLayout {
     }
 
     // ===== 展开动画：从左缘水平展开 / 向左缘水平收缩（覆写 setVisible 全路径生效） =====
+
+    /** 立即隐藏（无收缩动画）：进入播放页默认收起侧栏，避免入场瞬间看到侧栏 */
+    public void hideImmediately() {
+        animate().cancel();
+        resetTransform();
+        pendingVisibility = View.GONE;
+        super.setVisibility(View.GONE);
+    }
 
     /** 变换复位（动画取消/结束时把属性归位，避免停在半途） */
     private void resetTransform() {

@@ -80,6 +80,8 @@ public class ImmersivePageV2 extends StagePage {
     private PlayerStateHub.LyricObserver lyricObserver;
 
     private boolean night, auroraSkin, playing, controlsHidden;
+    /** 页面是否已激活（横竖切换重入不重复收起侧栏） */
+    private boolean pageActive;
 
     /** 页面长按（空白区/歌词/封面/隐藏态触摸层统一）：添加到歌单 */
     private final View.OnLongClickListener pageLongPress = v -> {
@@ -247,6 +249,8 @@ public class ImmersivePageV2 extends StagePage {
     @Override
     public void enter() {
         if (!installed) return;
+        boolean wasActive = pageActive;
+        pageActive = true;
         boolean landscape = h.isLandscapeMode;
         portraitRoot.setVisibility(landscape ? View.GONE : View.VISIBLE);
         landscapeRoot.setVisibility(landscape ? View.VISIBLE : View.GONE);
@@ -263,6 +267,11 @@ public class ImmersivePageV2 extends StagePage {
         auroraSkin = hb.getBgSkinMode() == 1;
         playing = hb.isPlaying();
         if (actions != null) applyControlsHidden(actions.isControlsHidden());
+        // 进入播放页侧栏默认隐藏（呼出规则不变：点屏呼出/精简模式恢复时照旧弹出）
+        if (!wasActive) {
+            topBarView.hideImmediately();
+            topBarViewL.hideImmediately();
+        }
 
         if (hb.getCover() != null) {
             onCoverArrived(hb.getCover());
@@ -296,6 +305,7 @@ public class ImmersivePageV2 extends StagePage {
     @Override
     public void exit() {
         if (!installed) return;
+        pageActive = false;
         unsubscribeHub();
         control.detachHub(); controlL.detachHub();
         progress.detachHub(); progressL.detachHub();

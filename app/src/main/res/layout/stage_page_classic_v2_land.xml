@@ -94,6 +94,14 @@
                     android:focusable="true"
                     android:foreground="@drawable/tv_focus_round" />
 
+                <!-- 封面倒影（经典页专属：跟随封面旋转角度镜像；圆环样式下由代码隐藏） -->
+                <com.jingxin.jingxinmusic.view.CircleCoverReflectionView
+                    android:id="@+id/v2_cover_reflection_land"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal|top"
+                    android:visibility="gone" />
+
                 <com.jingxin.jingxinmusic.view.SpectrumView
                     android:id="@+id/v2_spectrum_ring_land"
                     android:layout_width="match_parent"
