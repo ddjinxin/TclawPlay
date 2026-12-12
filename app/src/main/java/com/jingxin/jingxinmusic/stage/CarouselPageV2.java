@@ -6,11 +6,14 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
 import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.model.Song;
-import com.jingxin.jingxinmusic.view.CoverCarouselAdapter;
+import com.jingxin.jingxinmusic.view.CarouselCoverAdapter;
+import com.jingxin.jingxinmusic.view.CarouselSlotLayoutManager;
 import com.jingxin.jingxinmusic.view.SpectrumView;
-import com.jingxin.jingxinmusic.view.CoverCarouselView;
 import com.jingxin.jingxinmusic.view.LyricView;
 import com.jingxin.jingxinmusic.view.SongTitleBar;
 
@@ -42,12 +45,15 @@ public class CarouselPageV2 extends StandardPageBase {
 
     private Actions carouselActions;
 
-    // 卡片层（竖/横两实例，独立自持）
-    private CoverCarouselView carousel;
-    private CoverCarouselView carouselL;
-    private CoverCarouselAdapter carouselAdapter;
-    private CoverCarouselAdapter carouselAdapterL;
-    private boolean swaying = false;
+    // 卡片层（竖/横两实例，独立自持）：画廊同款轨道容器 + 非等距五槽位布局
+    private RecyclerView carousel;
+    private RecyclerView carouselL;
+    private CarouselCoverAdapter carouselAdapter;
+    private CarouselCoverAdapter carouselAdapterL;
+    private CarouselSlotLayoutManager carouselLm;
+    private CarouselSlotLayoutManager carouselLmL;
+    /** 列表长度版本：变化时强制回中，否则平滑滚到当前曲 */
+    private int lastLoopVersion = -1;
 
     public CarouselPageV2(com.jingxin.jingxinmusic.scene.CoverSceneHelper helper) {
         super(helper);
@@ -63,12 +69,16 @@ public class CarouselPageV2 extends StandardPageBase {
         super.install(inflater, host); // inflate 本页 XML + 父类全量绑定
         carousel = portraitRoot.findViewById(R.id.cv2_carousel);
         carouselL = landscapeRoot.findViewById(R.id.cv2_carousel_land);
-        carousel.setExecutor(h.executor);
-        carouselL.setExecutor(h.executor);
-        carouselAdapter = new CoverCarouselAdapter(inflater.getContext(), h.executor);
-        carouselAdapterL = new CoverCarouselAdapter(inflater.getContext(), h.executor);
-        bindCarousel(carousel, carouselAdapter);
-        bindCarousel(carouselL, carouselAdapterL);
+        carouselLm = new CarouselSlotLayoutManager();
+        carouselLmL = new CarouselSlotLayoutManager();
+        carouselAdapter = new CarouselCoverAdapter(inflater.getContext(), h.executor);
+        carouselAdapterL = new CarouselCoverAdapter(inflater.getContext(), h.executor);
+        carouselAdapter.setOnCoverClickListener(pos -> onCoverClick(false, pos));
+        carouselAdapterL.setOnCoverClickListener(pos -> onCoverClick(true, pos));
+        carouselAdapter.setOnCoverLongClickListener(this::onCarouselLongClick);
+        carouselAdapterL.setOnCoverLongClickListener(this::onCarouselLongClick);
+        bindCarousel(carousel, carouselLm, carouselAdapter);
+        bindCarousel(carouselL, carouselLmL, carouselAdapterL);
         // 卡片两侧溢出可见（镜像旧 rootLayout.setClipChildren(false)，本页私有树一次性设置）
         ((ViewGroup) portraitRoot).setClipChildren(false);
         ((ViewGroup) portraitRoot).setClipToPadding(false);
@@ -83,15 +93,73 @@ public class CarouselPageV2 extends StandardPageBase {
     @Override
     protected int provideLandscapeLayout() { return R.layout.stage_page_carousel_v2_land; }
 
-    private void bindCarousel(CoverCarouselView v, CoverCarouselAdapter adapter) {
-        v.setOnSongChangeListener(delta -> {
-            if (carouselActions != null) carouselActions.playSongAt(delta);
+    private void bindCarousel(RecyclerView rv, CarouselSlotLayoutManager lm, CarouselCoverAdapter adapter) {
+        lm.setFrameListener(() -> applyCarouselTransforms(lm));
+        lm.setSnapListener(pos -> onCarouselSnapped(adapter, pos));
+        rv.setLayoutManager(lm);
+        rv.setAdapter(adapter);
+        rv.setItemAnimator(null);
+        rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // 中心吸附：滚动停止后最近卡片回到正中（画廊同款 LinearSnapHelper）
+        new androidx.recyclerview.widget.LinearSnapHelper().attachToRecyclerView(rv);
+        // 每帧滚动后按“中心偏移”刷新分档变换；落定切歌由布局管理器滚动状态回调驱动
+        rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView r, int dx, int dy) {
+                applyCarouselTransforms(lm);
+            }
         });
-        // 长按卡片区：添加到歌单（拖拽切歌/单击切歌语义不变）
-        v.setOnLongClickListener(v2 -> {
-            if (carouselActions != null) carouselActions.addToPlaylist();
-            return true;
-        });
+    }
+
+    /** 长按卡片：添加到歌单（与旧轮播一致） */
+    private void onCarouselLongClick() {
+        if (carouselActions != null) carouselActions.addToPlaylist();
+    }
+
+    /** 点卡：中心卡无动作（与旧轮播一致）；侧卡平滑滚到中心，落定后自动切歌（画廊同链路） */
+    private void onCoverClick(boolean landscape, int position) {
+        CarouselSlotLayoutManager lm = landscape ? carouselLmL : carouselLm;
+        if (lm == null) return;
+        if (lm.centeredPosition() == position) return;
+        lm.smoothTo(position);
+    }
+
+    /** 吸附落定：居中项与当前曲不同则按最短环路切歌（支持一次跨两首） */
+    private void onCarouselSnapped(CarouselCoverAdapter adapter, int loopPosition) {
+        if (carouselActions == null || adapter == null) return;
+        int n = adapter.getRealCount();
+        if (n <= 0) return;
+        int real = adapter.toRealPosition(loopPosition);
+        int delta = real - carouselActions.getCurrentIndex();
+        delta = ((delta % n) + n) % n;
+        if (delta > n / 2) delta -= n;
+        if (delta != 0) carouselActions.playSongAt(delta);
+    }
+
+    /**
+     * 逐帧分档变换（静止态与旧 CoverCarouselView 完全一致）：
+     * - 缩放/透明度：|rel|≤1 由 1.0 线性到 0.85，1~2 到 0.70，≥2 恒 0.70；
+     * - 层次：连续 3-|rel| 递减（旧版分档 3/2/1），越靠外越压在下层，
+     *   消除旧版外两档 Z 持平导致的右外卡盖住右内卡问题；
+     * - 进出场：越界卡（2.25~2.75）透明度渐变到 0，拖动中从边缘淡入/淡出，
+     *   静止态窗口内恰好只有 5 张卡。
+     */
+    private void applyCarouselTransforms(CarouselSlotLayoutManager lm) {
+        if (lm == null || lm.currentItemWidth() <= 0) return;
+        for (int i = 0; i < lm.mountedChildCount(); i++) {
+            View c = lm.mountedChildAt(i);
+            if (c == null) continue;
+            float a = Math.abs(lm.relOf(c));
+            float scale;
+            if (a <= 1f) scale = 1f - 0.15f * a;
+            else if (a <= 2f) scale = 0.85f - 0.15f * (a - 1f);
+            else scale = 0.70f;
+            float fade = a <= 2.25f ? 1f : (a >= 2.75f ? 0f : 1f - (a - 2.25f) / 0.5f);
+            c.setScaleX(scale);
+            c.setScaleY(scale);
+            c.setAlpha(scale * fade);
+            c.setTranslationZ(3f - a);
+        }
     }
 
     /**
@@ -167,10 +235,33 @@ public class CarouselPageV2 extends StandardPageBase {
         List<Song> playlist = carouselActions.getPlaylist();
         int idx = carouselActions.getCurrentIndex();
         if (playlist == null || playlist.isEmpty()) return;
-        carouselAdapter.update(playlist, idx, carousel.getCards());
-        carouselAdapterL.update(playlist, idx, carouselL.getCards());
-        carousel.requestLayoutCards();
-        carouselL.requestLayoutCards();
+        carouselAdapter.update(playlist, idx);
+        carouselAdapterL.update(playlist, idx);
+        boolean force = carouselAdapter.getLoopVersion() != lastLoopVersion;
+        lastLoopVersion = carouselAdapter.getLoopVersion();
+        syncRail(carouselLm, carouselAdapter, idx, force);
+        syncRail(carouselLmL, carouselAdapterL, idx, force);
+        carouselAdapter.refreshSway();
+        carouselAdapterL.refreshSway();
+    }
+
+    /** 轨道定位：列表变化/未布局→直接居中；否则平滑滚到当前曲（走最近方向） */
+    private void syncRail(CarouselSlotLayoutManager lm, CarouselCoverAdapter a, int idx, boolean force) {
+        if (lm == null || a == null) return;
+        if (force || lm.mountedChildCount() == 0) {
+            lm.centerAt(a.toLoopPosition(idx));
+            return;
+        }
+        int cur = lm.centeredPosition();
+        int curReal = a.toRealPosition(cur);
+        if (curReal == idx) return;
+        int n = a.getRealCount();
+        int delta = idx - curReal;
+        if (n > 0) {
+            delta = ((delta % n) + n) % n;
+            if (delta > n / 2) delta -= n;
+        }
+        lm.smoothTo(cur + delta); // 与画廊一致：最短环路平滑滚过去，时长封顶 1200ms
     }
 
     /**
@@ -179,26 +270,18 @@ public class CarouselPageV2 extends StandardPageBase {
      */
     public void offerPlayerCover(Song song, android.graphics.Bitmap bitmap) {
         if (song == null || bitmap == null) return;
-        if (carouselAdapter != null && carousel != null) {
-            carouselAdapter.offerCover(song, carousel.getCards(), bitmap);
-        }
-        if (carouselAdapterL != null && carouselL != null) {
-            carouselAdapterL.offerCover(song, carouselL.getCards(), bitmap);
-        }
+        if (carouselAdapter != null) carouselAdapter.offerCover(song, bitmap);
+        if (carouselAdapterL != null) carouselAdapterL.offerCover(song, bitmap);
     }
 
     private void startSwayIfNeeded() {
-        CoverCarouselView active = h.isLandscapeMode ? carouselL : carousel;
-        if (active != null && !swaying) {
-            active.startSwayAnimation();
-            swaying = true;
-        }
+        if (carouselAdapter != null) carouselAdapter.setSwayEnabled(true);
+        if (carouselAdapterL != null) carouselAdapterL.setSwayEnabled(true);
     }
 
     private void stopSway() {
-        if (carousel != null) carousel.stopSwayAnimation();
-        if (carouselL != null) carouselL.stopSwayAnimation();
-        swaying = false;
+        if (carouselAdapter != null) carouselAdapter.setSwayEnabled(false);
+        if (carouselAdapterL != null) carouselAdapterL.setSwayEnabled(false);
     }
 
     @Override
@@ -220,22 +303,22 @@ public class CarouselPageV2 extends StandardPageBase {
             int carouselTop = h.systemTopInset + Math.max((int) (h.density * 12),
                     (int) (height * 0.02f));
             int coverSize = (int) (height * 0.28f);
-            carouselL.setCoverSize(coverSize);
-            if (carouselAdapterL != null) carouselAdapterL.setRequestSize(coverSize); // 封面按卡片实际像素请求，避免小图放大发虚
-            carouselL.setOverlapRatio(0.30f);
+            carouselAdapterL.setReflectionRatio(0.20f); // 横屏 20% 倒影
+            carouselAdapterL.setRequestSize(coverSize); // 封面按卡片实际像素请求，避免小图放大发虚
+            carouselLmL.setItemSize(coverSize, carouselAdapterL.getItemHeight());
+            carouselLmL.setOverlapRatio(0.30f);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) carouselL.getLayoutParams();
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
-            lp.height = coverSize;
+            lp.height = carouselAdapterL.getItemHeight() + (int) (h.density * 16);
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             lp.topMargin = carouselTop; // 顶栏下沿（含 inset）；隐藏态保留呼吸间距
             carouselL.setLayoutParams(lp);
-            carouselL.requestLayoutCards();
             // 右列/圆形封面强制收起（父类 layoutLandscapeImpl/applyLyricModeEffect 会回置 VISIBLE）
             coverCol.setVisibility(View.GONE);
             coverL.setVisibility(View.GONE);
             // 标题：压到卡片下方（旧占位公式 topBarH+卡片高，题距 1.5%H；字号双限）
             float nameSize = Math.min(width * 0.65f * 0.048f, height * 0.08f * 0.55f);
-            int nameMargin = carouselTop + coverSize + Math.max(4, (int) (height * 0.015f));
+            int nameMargin = carouselTop + carouselAdapterL.getItemHeight() + Math.max(4, (int) (height * 0.015f));
             titleL.applyScene(new SongTitleBar.TitleScene(nameSize, 0.7f, nameMargin, true));
             LinearLayout.LayoutParams artistLp =
                     (LinearLayout.LayoutParams) titleL.artistView().getLayoutParams();
@@ -279,17 +362,17 @@ public class CarouselPageV2 extends StandardPageBase {
             // 侧边栏化：顶栏不再占顶部，恒按安全区 + max(12dp, 2%屏高) 呼吸间距置顶
             int carouselTopMargin = h.systemTopInset + Math.max((int) (h.density * 12),
                     (int) (height * 0.02f));
-            int carouselHeight = coverSize + (int) (h.density * 16);
-            carousel.setCoverSize(coverSize);
-            if (carouselAdapter != null) carouselAdapter.setRequestSize(coverSize); // 同上：竖屏卡片像素
-            carousel.setOverlapRatio(0.70f);
+            carouselAdapter.setReflectionRatio(0.30f); // 竖屏 30% 倒影
+            carouselAdapter.setRequestSize(coverSize); // 同上：竖屏卡片像素
+            carouselLm.setItemSize(coverSize, carouselAdapter.getItemHeight());
+            carouselLm.setOverlapRatio(0.70f);
+            int carouselHeight = carouselAdapter.getItemHeight() + (int) (h.density * 16);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) carousel.getLayoutParams();
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT;
             lp.height = carouselHeight;
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             lp.topMargin = carouselTopMargin;
             carousel.setLayoutParams(lp);
-            carousel.requestLayoutCards();
             // 占位/题距按旧轮播公式（父类占位=经典 5.6%H+25%H+1.6%H，标题会压卡片下缘）
             LinearLayout.LayoutParams ph = (LinearLayout.LayoutParams) coverPlaceholder.getLayoutParams();
             ph.height = carouselTopMargin + carouselHeight;

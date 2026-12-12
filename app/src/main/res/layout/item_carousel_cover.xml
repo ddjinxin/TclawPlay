@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 轮播卡片：顶部方形封面 + 底部倒影（画廊同款结构）
+     封面 14dp 圆角轮廓裁剪、占位为耳机矢量图；倒影比例与缝隙由代码设 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.jingxin.jingxinmusic.ui.SquareImageView
+        android:id="@+id/carousel_cover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="top"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_music_icon" />
+
+    <com.jingxin.jingxinmusic.view.CoverReflectionView
+        android:id="@+id/carousel_cover_reflection"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="bottom" />
+
+</FrameLayout>

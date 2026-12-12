@@ -110,11 +110,12 @@
     </LinearLayout>
 
     <!-- ===== 卡片轮播层（本风格专属：全宽置顶，topMargin=顶栏高、高度=28%H 代码动态设）===== -->
-    <com.jingxin.jingxinmusic.view.CoverCarouselView
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/cv2_carousel_land"
         android:layout_width="match_parent"
         android:layout_height="120dp"
-        android:layout_gravity="center_horizontal|top" />
+        android:layout_gravity="center_horizontal|top"
+        android:overScrollMode="never" />
 
     <com.jingxin.jingxinmusic.view.PlayerSideBar
         android:id="@+id/v2_top_bar_land"
