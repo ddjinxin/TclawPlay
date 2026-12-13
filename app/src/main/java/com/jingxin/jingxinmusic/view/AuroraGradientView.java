@@ -11,7 +11,7 @@ import android.view.View;
 
 /**
  * 双色光晕背景 View
- * 严格 1:1 移植 QQ 音乐 Hu.glsl 片元着色器逻辑到 Canvas 绘制。
+ * 极光渐变效果：片元着色器的混色与亮度噪声逻辑转 Canvas 绘制实现。
  *
  * 核心原理：
  * - 两个椭圆锚定在屏幕底边以下，只露出上半部分 → 光晕只在下半部分
@@ -127,7 +127,7 @@ public class AuroraGradientView extends View {
     }
 
     /**
-     * 设置光晕颜色（对应 QQ 的 magicColor.a()/b()）
+     * 设置光晕颜色
      * 自动启动 1.1 秒线性 RGB 过渡。
      */
     public void setColors(int first, int second) {
@@ -288,7 +288,7 @@ public class AuroraGradientView extends View {
 
         invalidate();
 
-        // 下一帧：补偿本帧耗时，确保真实间隔为 33ms（对应 QQ 的 sendEmptyMessageDelayed(0, 33)）
+        // 下一帧：补偿本帧耗时，确保真实间隔为 33ms
         long elapsed = System.currentTimeMillis() - frameStart;
         long delay = (long) FRAME_INTERVAL_MS - elapsed;
         if (delay < 1) delay = 1;
@@ -303,8 +303,8 @@ public class AuroraGradientView extends View {
         int viewH = getHeight();
         if (viewW <= 0 || viewH <= 0) return;
 
-        // === 底色（QQ bg1_light/bg1）：整页铺满 ===
-        // QQ 播放页整页背景就是此色，上半无光晕区域也是它
+        // === 底色：整页铺满 ===
+        // 整页背景就是此色，上半无光晕区域也是它
         // 透明底模式下不画底色（沉浸模式叠加在封面上，露出封面）
         if (!transparentBackground) {
             int bgColor = isNightMode ? 0xFF181A22 : 0xFFEDF0F2;
@@ -317,7 +317,7 @@ public class AuroraGradientView extends View {
             lutDirty = false;
         }
 
-        // === 光晕视口：QQ 布局为底部对齐、高度 80%，shader 归一化坐标 [-1,1] 映射到此视口 ===
+        // === 光晕视口：底部对齐、高度 80%，shader 归一化坐标 [-1,1] 映射到此视口 ===
         int shaderH = (int) (viewH * 0.8f);
         int yOffset = viewH - shaderH;
         float halfW = viewW / 2f;
@@ -426,7 +426,7 @@ public class AuroraGradientView extends View {
     /**
      * 生成单个椭圆的 LUT 像素
      *
-     * QQ 音乐 Hu.glsl 混色方式（isForSurfaceView=0，TextureView 透明合成）：
+     * 混色方式（TextureView 透明合成）：
      * - ellipseColor = vec4(vec3(color), 1.0)  ← alpha 固定 1.0
      * - color = mix(color, ellipseColor, depth)  ← mix 混合所有通道
      * - 输出 color.rgb = C * depth, color.a = depth（depth 已含 ellipseAlpha）

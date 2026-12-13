@@ -13,7 +13,7 @@ import android.util.AttributeSet;
 import android.view.View;
 
 /**
- * 首页动态背景 View（复刻 QQ Music 车机版背景架构）
+ * 首页动态背景 View
  *
  * 三层结构：
  *   ① 底色层：白天 #EDF0F2 / 夜间 #181A22
@@ -32,9 +32,9 @@ public class DynamicBgView extends View {
 
     /** 封面查表后的染色色（白天浅色 / 夜间深色，RGB） */
     private int tintColor = -1;
-    /** 底色：夜间深色（QQ Music bg1） */
+    /** 底色：夜间深色 */
     private int nightBaseColor = 0xFF181A22;
-    /** 底色：白天（QQ Music bg1_light） */
+    /** 底色：白天 */
     private int dayBaseColor = 0xFFEDF0F2;
     /** 是否夜间模式 */
     private boolean isNight = false;
@@ -138,7 +138,7 @@ public class DynamicBgView extends View {
 
         // ③ 右上角渐变层（子页面可关闭）
         if (!gradientEnabled) return;
-        // QQ Music 的 View 挂在屏幕 [580,1920] 区（左侧 0-580 是导航栏），本地坐标 +580 偏移换算成屏幕坐标：
+        // 渐变层参照横竖屏共存的挂载区坐标（本地坐标 +580 偏移换算成屏幕坐标）：
         //   起点 (580+1080.5, -145.1) = (1660.5, -145.1) 右上角外部最浓
         //   终点由 (1370, 434.8) 延长至 (1250, 560)，过渡带加宽约 26%，收尾不再生硬
         float sx = w / 1920f;

@@ -182,7 +182,7 @@ public class ThemeColors {
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{ currentStyle.nightBg, currentStyle.nightBgEnd });
         } else {
-            // 白天：左上奶白薄荷→右下柔青绿，酷狗国风渐变
+            // 白天：左上奶白薄荷→右下柔青绿，低饱和国风渐变
             return new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     new int[]{ currentStyle.dayBg, currentStyle.dayBgEnd });
@@ -220,7 +220,7 @@ public class ThemeColors {
     }
 
     /**
-     * 动态主色背景渐变（QQ Music 全景声/高品质风格）
+     * 动态主色背景渐变（全景声风格）
      * 右上角主色 → 左下角透明，对角线方向（TR_BL）
      * 夜间：主色压暗到 50%，满不透明度，终止色用极暗主色兜底（非纯透明）
      * 白天：主色原色 + 70% 不透明度，终止色透明
@@ -315,7 +315,7 @@ public class ThemeColors {
 
     // ========== 文件夹卡片6色循环渐变 ==========
 
-    // 春意盎然 — 酷狗国风6色（低饱和柔和渐变，类似酷狗卡片）
+    // 春意盎然 — 国风6色（低饱和柔和渐变）
     private static final int[][] DAY_FOLDER_GRADIENTS_JADE = {
         {0xFFB8D8A0, 0xFFA0C488},  // 黄调青柠绿
         {0xFFC8CCA0, 0xFFB0B488},  // 暖调卡其绿

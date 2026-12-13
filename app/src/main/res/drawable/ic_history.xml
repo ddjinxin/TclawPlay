@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- QQ音乐HD 播放列表/历史（skin_icon_player_playlist 1:1移植，三横线+右下播放三角，白色基底兼容日夜染色） -->
+<!-- 播放列表/历史（三横线+右下播放三角，白色基底兼容日夜染色） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

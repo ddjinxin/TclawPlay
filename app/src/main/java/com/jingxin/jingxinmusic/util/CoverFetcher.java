@@ -14,8 +14,8 @@ import java.util.concurrent.Executors;
 
 /**
  * 封面获取工具类
- * 主来源：酷狗音乐 API
- * 备用来源：网易云音乐 API
+ * 主来源：在线音乐封面搜索 API
+ * 备用来源：备用在线封面源
  */
 public class CoverFetcher {
     private static final String TAG = "CoverFetcher";

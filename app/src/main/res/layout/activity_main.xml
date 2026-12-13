@@ -65,7 +65,7 @@
         android:layout_width="match_parent"
         android:layout_height="2dp" />
 
-    <!-- Tab 栏（仿 QQ Music 高品质页：小标题+大标题+底部指示线） -->
+    <!-- Tab 栏（小标题+大标题+底部指示线） -->
     <LinearLayout
         android:id="@+id/tab_bar"
         android:layout_width="match_parent"

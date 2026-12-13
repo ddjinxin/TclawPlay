@@ -20,7 +20,7 @@ import com.jingxin.jingxinmusic.R;
 import com.jingxin.jingxinmusic.util.ThemeColors;
 
 /**
- * 文件夹封面View（酷狗风格）：
+ * 文件夹封面View：
  * - 正方形卡片，6色循环渐变背景
  * - 封面图片居中偏上，约占2/3高度，左右对齐
  * - 封面底部渐隐融入卡片背景

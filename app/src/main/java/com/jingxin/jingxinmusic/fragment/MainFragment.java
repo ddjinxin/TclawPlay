@@ -4283,7 +4283,7 @@ public class MainFragment extends BaseFloatFragment {
     }
 
     /**
-     * 从封面提取主色并按 QQ Music 管线查表，应用到首页背景
+     * 从封面提取主色并查表，应用到首页背景
      * （MagicColor.extractDominant 8桶取色 → MagicColor.mapColor 色相查10档表）
      */
     private void extractAndApplyMagicBgColor(String title, String artist) {
@@ -4336,7 +4336,7 @@ public class MainFragment extends BaseFloatFragment {
             });
             return;
             }
-            // QQ Music 同款：70x70 缩图 → 8桶取主色 → 色相查表（白天浅色/夜间深色）
+            // 70x70 缩图 → 8桶取主色 → 色相查表（白天浅色/夜间深色）
             int dominant = com.jingxin.jingxinmusic.util.MagicColor.extractDominant(coverBitmap);
             if (dominant != -1) {
                 ThemeColors.setRawDominantColor(dominant);

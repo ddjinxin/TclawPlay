@@ -9,11 +9,11 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * QQ Music 同款"魔法色"算法（GlobalActivityBgManager + MagicColorAlgorithm + DefineRankListMagicColor）
+ * 封面"魔法色"算法：从封面位图导出日夜双档渐变底色
  *
  * 管线：封面 70x70 → HSV 8 桶分桶取主色 → 色相查 10 档预设色表 → 浅色/深色
  *
- * 取色规则（MagicColorAlgorithm.c）：
+ * 取色规则：
  *   1. 过滤 S<0.12 或 V<0.18 的像素
  *   2. 按 H/360 分 8 桶，按像素数降序，取最大桶
  *   3. 桶内选 distance=√((S-0.6)²+(V-0.6)²) 最小的像素
@@ -24,7 +24,7 @@ import java.util.List;
  */
 public final class MagicColor {
 
-    /** 10 档色相区间表：{minH, maxH, 浅色, 深色}（QQ Music DefineRankListMagicColor 原表） */
+    /** 10 档色相区间表：{minH, maxH, 浅色, 深色} */
     private static final int[][] HUE_TABLE = {
             {0,   0,  0xFFAEF2B0, 0xFF3D7F3E},   // 兜底（0°/330-360°）
             {0,   20, 0xFFFABEBE, 0xFF893D3D},
@@ -41,7 +41,7 @@ public final class MagicColor {
     private MagicColor() {}
 
     /**
-     * 从封面位图提取魔法色（QQ Music MagicColorAlgorithm.c 同款逻辑）
+     * 从封面位图提取魔法色
      *
      * @param bitmap 封面位图（建议先缩到 70x70）
      * @return 提取出的 HSV 主色（RGB 值），失败返回 -1
@@ -104,7 +104,7 @@ public final class MagicColor {
     }
 
     /**
-     * 色相查表取预设色（QQ Music DefineRankListMagicColor.b 同款逻辑）
+     * 色相查表取预设色
      *
      * @param dominant extractDominant 返回的主色
      * @param light    true 取浅色列（白天），false 取深色列（夜间）

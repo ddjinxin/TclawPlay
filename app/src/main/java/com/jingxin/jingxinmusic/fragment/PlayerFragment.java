@@ -286,7 +286,7 @@ public class PlayerFragment extends BaseFloatFragment {
                                 com.jingxin.jingxinmusic.view.LyricView.ThemeMode.NIGHT :
                                 com.jingxin.jingxinmusic.view.LyricView.ThemeMode.DAY);
                     }
-                        // 双色光晕模式：亮度图后重新映射歌词高亮色（QQ固定用深色）
+                        // 双色光晕模式：亮度图后重新映射歌词高亮色（固定用深色）
                         if (isAuroraActive() && lyricView != null && lastAuroraCoverColor != 0) {
                             int lyricColor = CoverColorExtractor.getLyricHighlightColor(lastAuroraCoverColor, false);
                             lyricView.setHighlightColor(lyricColor);
@@ -804,7 +804,7 @@ public class PlayerFragment extends BaseFloatFragment {
             lyricView.setThemeMode(isNightMode
                     ? com.jingxin.jingxinmusic.view.LyricView.ThemeMode.NIGHT
                     : com.jingxin.jingxinmusic.view.LyricView.ThemeMode.DAY);
-            // 双色光晕模式：日夜切换后重新映射歌词高亮色（QQ固定用深色）
+            // 双色光晕模式：日夜切换后重新映射歌词高亮色（固定用深色）
             if (isAuroraActive() && lyricView != null && lastAuroraCoverColor != 0) {
                 int lyricColor = CoverColorExtractor.getLyricHighlightColor(lastAuroraCoverColor, false);
                 lyricView.setHighlightColor(lyricColor);
@@ -1660,7 +1660,7 @@ public class PlayerFragment extends BaseFloatFragment {
                     CoverColorExtractor.ColorPair colors = CoverColorExtractor.extract(bitmap);
                     // token不匹配说明期间已切歌，丢弃本次结果
                     if (token != coverColorToken) return;
-                    // 按封面第二色色相映射出歌词高亮色（QQ固定用深色，不分日夜）
+                    // 按封面第二色色相映射出歌词高亮色（固定用深色，不分日夜）
                     int lyricColor = CoverColorExtractor.getLyricHighlightColor(colors.bottom, false);
                     lastAuroraCoverColor = colors.bottom;
                     if (!isActivityGone()) {

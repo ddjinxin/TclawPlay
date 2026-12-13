@@ -323,7 +323,7 @@ public class RotatingCoverView extends AppCompatImageView {
     }
     
     /**
-     * 黑胶唱片模式（仿波尼音乐/网易云）
+     * 黑胶唱片模式
      * 使用预制PNG位图 + 旋转drawBitmap
      */
     private void drawVinylCover(Canvas canvas, float cx, float cy, float viewRadius) {

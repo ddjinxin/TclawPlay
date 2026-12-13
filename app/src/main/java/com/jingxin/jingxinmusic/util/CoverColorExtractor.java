@@ -10,9 +10,9 @@ import java.util.List;
 
 /**
  * 封面双色提取器
- * 严格按 QQ 音乐 MagicColorAlgorithm + MagicColorUtil 反编译逻辑实现：
+ * 主备双色提取与降阶映射（兼容内部方法名 c/d/e/a 的调用链）实现：
  *
- * 调用链：extract(bitmap) 对应 QQ 的 c(bitmap) → d(e(bitmap)) → a(result)
+ * 调用链：extract(bitmap) → 色相降阶前处理 → 主色确认
  *
  * 1. Algorithm.e(): 降采样 10x10 → HSV → 过滤(S>=0.12, V>=0.18) → 非均匀 8 色相桶 → 按桶大小降序
  * 2. Algorithm.b(): 取前两非空桶 → 各桶内选离(S=0.6,V=0.6)最近 → 钳制 S/V 到 [0.5,0.7]
@@ -45,14 +45,14 @@ public class CoverColorExtractor {
 
     private static final float MIN_SATURATION = 0.12f;
     private static final float MIN_VALUE = 0.18f;
-    private static final int ALPHA = 255; // QQ 用 TPOnInfoID 常量，实际效果等同 255
+    private static final int ALPHA = 255;
 
-    // 青绿兜底色（QQ MagicColorUtil.f31807c）
+    // 青绿兜底色
     private static final int FALLBACK_TOP = Color.HSVToColor(new float[]{153f, 0.4f, 0.94f});
     private static final int FALLBACK_BOTTOM = Color.HSVToColor(new float[]{153f, 0.16f, 1.0f});
 
     /**
-     * 从封面 Bitmap 提取双色，对应 QQ 的完整链路：c(bitmap) → d(e(bitmap)) → a(result)
+     * 从封面 Bitmap 提取双色（降阶→色相映射→主色确认链路）
      */
     public static ColorPair extract(Bitmap bitmap) {
         if (bitmap == null) {
@@ -238,11 +238,11 @@ public class CoverColorExtractor {
         c2[2] -= 0.04f;
     }
 
-    // ===== 歌词高亮色色相映射（1:1 移植 QQ 音乐 q() 方法） =====
+    // ===== 歌词高亮色色相映射（日夜分档） =====
 
     /**
      * 根据封面提取色，按色相区间映射到预定义歌词高亮色。
-     * 对应 QQ 音乐 LyricDropEffectPlayerInfoViewModel.q(color, isDay)。
+     * 输入封面主色与日夜模式，输出歌词高亮色。
      *
      * 白天（isDay=true）取浅色，夜间（isDay=false）取深色。
      * 灰色或低饱和色返回 #E4E4E4。

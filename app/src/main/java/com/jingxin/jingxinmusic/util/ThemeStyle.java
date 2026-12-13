@@ -101,7 +101,7 @@ public class ThemeStyle {
 
     // ========== 预定义3种风格 ==========
 
-    /** 方案一：春意盎然 — 夜间极黑+霓虹绿，白天酷狗国风（奶白薄荷+暖金黄点缀） */
+    /** 方案一：春意盎然 — 夜间极黑+霓虹绿，白天国风暖色（奶白薄荷+暖金黄点缀） */
     public static final ThemeStyle JADE_GLOW = new Builder("春意盎然")
         // 夜间 — 纯黑为底，底部微微透出春绿（如远方萤火）
         .nightBg("#0A0E0A").nightBgEnd("#0A120A")           // 主背景：极深绿黑→微绿黑
@@ -115,7 +115,7 @@ public class ThemeStyle {
         .nightDivider("#182A18").nightTabActive("#FFFFFF").nightTabInactive("#668866").nightTabIndicator("#31C27C")
         .nightLyricNormal("#FFFFFF").nightLyricCurrent("#FFEB3B").nightLyricFaded("#AAFFFFFF")
         .nightCoverTint("#142214").nightFolderBorder("#243A24")
-        // 白天 — 酷狗国风：奶白薄荷底+暖金黄点缀，清新治愈
+        // 白天 — 国风暖色：奶白薄荷底+暖金黄点缀，清新治愈
         .dayBg("#F0F9EF").dayBgEnd("#C8E9C6")               // 主背景：奶白薄荷→柔青绿
         .dayItemBg("#F5FBF4")                                // 列表项：极浅绿白
         .dayBarBg("#EFF8EE").dayBarBgEnd("#E4F3E2")          // 标题栏：薄荷白微渐变

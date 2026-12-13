@@ -95,7 +95,7 @@ public class ControlBar extends LinearLayout {
         int bottomBtnSize = (int) (actHeight * rBack * aspectFactor);
         int prevNextBtnSize = (int) (actHeight * rPrevNext * aspectFactor);
         int playBtnSize = (int) (actHeight * rPlayBig * aspectFactor);
-        // 玻璃胶囊尺寸不动：QQ 44x40 比例，原始键高
+        // 玻璃胶囊尺寸不动：44x40 比例，原始键高
         int glassW = (int) (playBtnSize * 44f / 40f);
         int glassH = playBtnSize;
         btnPlayPauseGlass.post(() -> {
@@ -272,7 +272,7 @@ public class ControlBar extends LinearLayout {
      * （图标资源由 setFavorite/setPlayOrder 管理，此处只管滤镜）
      */
     public void applyTheme(boolean isNight, boolean isFavorite, int dayButtonColor, int favoriteRed) {
-        // 播放键玻璃底日夜分档（QQ音乐HD双档玻璃）：白天浓玻璃(28%)，夜间淡玻璃(6.7%)。
+        // 播放键玻璃底日夜分档：白天浓玻璃(28%)，夜间淡玻璃(6.7%)。
         // 玻璃在独立子View上（applyGeometry 设固定尺寸不随放大拉伸）；染色只针对图标
         btnPlayPauseGlass.setBackgroundResource(isNight
                 ? R.drawable.ic_play_bg_glass_dark

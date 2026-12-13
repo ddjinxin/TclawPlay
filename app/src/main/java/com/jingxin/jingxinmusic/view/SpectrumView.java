@@ -591,7 +591,7 @@ public class SpectrumView extends View {
      */
     public void setTint(int colorTop, int colorBottom) {
         tintColors = new int[]{colorTop, colorBottom};
-        kugouGradient1 = null; // 酷狗双色渐变随取色重建
+        kugouGradient1 = null; // 双色渐变随取色重建
         kugouGradient2 = null;
         postInvalidate();
     }
@@ -602,7 +602,7 @@ public class SpectrumView extends View {
     public void clearTint() {
         if (tintColors == null) return;
         tintColors = null;
-        kugouGradient1 = null; // 酷狗渐变回落默认暖色
+        kugouGradient1 = null; // 渐变回落默认暖色
         kugouGradient2 = null;
         postInvalidate();
     }
@@ -1812,7 +1812,7 @@ public class SpectrumView extends View {
     }
 
     /**
-     * 酷狗双色补偿：两色过近时自动拉开色相
+     * 双色补偿：两色过近时自动拉开色相
      * 阈值 40°（HSV 色相差，环形取最小角），不足时对称外推各补差额的一半；
      * 输出色调保持原采样色（S/V 不动），仅色相偏移，避免污染光晕背景本色的观感
      */

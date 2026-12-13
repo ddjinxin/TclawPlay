@@ -336,7 +336,7 @@ public final class SpectrumEngine {
                 return Result.RETRYING; // 异步构造中，成功后即 RUNNING
             }
         }
-        // 降级：AudioRecord + DFT（和酷狗替身参数一致）
+        // 降级：AudioRecord + DFT（沿用既定工程参数）
         if (!wantMicFallback || appContext == null) {
             retryCount = 0;
             return Result.FAILED;
