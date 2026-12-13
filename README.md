@@ -46,7 +46,24 @@ michael007js，无明确许可声明，特此注明出处并致谢）。
 
 ---
 
-## 📢 最新版本 (v1.0.9.8)
+## 📢 最新版本 (v1.0.9.9)
+
+### v1.0.9.9 (2026-12)
+#### 新功能
+
+- **第10播放风格「画廊」** — 3D 封面墙：自研轨道式非等距槽位排布、中心吸附、两侧绕 Y 轴叠压透视，封面带倒影；当前播放封面持续摇摆指示；竖屏显示歌名歌手、横屏仅歌词
+
+#### 优化
+
+- 轮播封面流改用画廊同款滑动机制，封面加倒影，切歌平滑滚动
+- 播放页改版：移除顶栏，六键改为左缘竖排侧栏，点屏唤出、静置淡出
+- 经典页封面加圆形镜像倒影，随封面旋转
+- 歌词与歌名大小横竖分档可调
+
+#### 修复
+
+- 修复BUG
+
 
 ### v1.0.9.8 (2026-12)
 #### 新功能
@@ -367,7 +384,24 @@ michael007js，无明确许可声明，特此注明出处并致谢）。
 
 <!--EN-->
 
-## 📢 Latest Version (v1.0.9.8)
+## 📢 Latest Version (v1.0.9.9)
+
+### v1.0.9.9 (2026-12)
+#### New Features
+
+- **10th playback style "Gallery"** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
+
+#### Improvements
+
+- Cover carousel now uses the gallery-style sliding mechanism with reflections and smooth track transitions
+- Player page redesign: top bar removed, six keys moved to a left-edge vertical sidebar, tap-to-reveal and idle fade-out
+- Classic page cover gains a circular mirrored reflection that rotates with the cover
+- Lyric and song-title font sizes adjustable in separate portrait/landscape tiers
+
+#### Fixes
+
+- Bug fixes
+
 
 ### v1.0.9.8 (2026-12)
 #### New Features
@@ -1159,7 +1193,24 @@ Wave Ring) are ported from
 
 ---
 
-## 📢 Latest Version (v1.0.9.8)
+## 📢 Latest Version (v1.0.9.9)
+
+### v1.0.9.9 (2026-12)
+#### New Features
+
+- **10th playback style "Gallery"** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
+
+#### Improvements
+
+- Cover carousel now uses the gallery-style sliding mechanism with reflections and smooth track transitions
+- Player page redesign: top bar removed, six keys moved to a left-edge vertical sidebar, tap-to-reveal and idle fade-out
+- Classic page cover gains a circular mirrored reflection that rotates with the cover
+- Lyric and song-title font sizes adjustable in separate portrait/landscape tiers
+
+#### Fixes
+
+- Bug fixes
+
 
 ### v1.0.9.8 (2026-12)
 #### New Features
