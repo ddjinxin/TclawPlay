@@ -50,6 +50,12 @@ public class SettingsFragment extends BaseFloatFragment {
     public static final String KEY_RADIO_PROBE = "radio_probe";
     public static final String KEY_BOOT_AUTO_START = "boot_auto_start";
     public static final String KEY_AUTO_HIDE_CONTROLS_SECONDS = "auto_hide_controls_seconds";
+    /** 对外共享：把播放队列与封面共享给乐酷桌面等外部应用（默认开，关则完全不导封面不广播） */
+    public static final String KEY_GALLERY_SHARE = com.jingxin.jingxinmusic.util.CoverPublicUtil.KEY_GALLERY_SHARE;
+    /** 对外共享：把歌词复制到 Download/lyrics/ 供乐酷桌面等读取（默认开） */
+    public static final String KEY_LYRIC_SHARE = com.jingxin.jingxinmusic.util.LyricPublicUtil.KEY_LYRIC_SHARE;
+    /** 画廊点播：允许乐酷桌面点侧边封面精准切歌（默认开；对外共享关闭时不生效） */
+    public static final String KEY_GALLERY_PLAY_AT = "gallery_play_at";
     /** 自动隐藏播放栏：不隐藏 */
     public static final int AUTO_HIDE_CONTROLS_OFF = -1;
     /** 自动隐藏播放栏：默认 5 秒 */
@@ -89,11 +95,14 @@ public class SettingsFragment extends BaseFloatFragment {
     private ImageView btnHelp;
     private TextView[] styleTabs = new TextView[4];
     private int currentStyleIndex = 0;
-    private SwitchCompat switchNight, switchFloat, switchSpectrum, switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchAutoTheme, switchVolumeNormalize, switchBootAutoStart, switchLyricFollowCover, switchRadioProbe;
+    private SwitchCompat switchNight, switchFloat, switchSpectrum, switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchAutoTheme, switchVolumeNormalize, switchBootAutoStart, switchLyricFollowCover, switchRadioProbe, switchGalleryShare, switchLyricShare;
     /** 缓存清理勾选框（纳入清理的范围，默认全勾） */
     private android.widget.CheckBox cbClearMusic, cbClearCover, cbClearLyric;
     private TextView tvNightTitle, tvStyleTitle, tvBgSkinTitle, tvFloatTitle, tvSpectrumTitle, tvLyricTitle, tvLocalCoverTitle, tvLocalLyricTitle, tvAutoResumeTitle, tvAutoResumeLyricEffectTitle, tvUpdatePushTitle, tvAutoThemeTitle, tvVolumeNormalizeTitle, tvBootAutoStartTitle, tvLyricFollowTitle, tvClearCacheTitle, tvRadioProbeTitle, tvRadioProbeDesc;
-    private TextView tvNightDesc, tvStyleDesc, tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvLyricDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc, tvAutoThemeDesc, tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvLyricFollowDesc, tvClearCacheDesc;
+    private TextView tvNightDesc, tvStyleDesc, tvBgSkinDesc, tvFloatDesc, tvSpectrumDesc, tvLyricDesc, tvLocalCoverDesc, tvLocalLyricDesc, tvAutoResumeDesc, tvAutoResumeLyricEffectDesc, tvUpdatePushDesc, tvAutoThemeDesc, tvVolumeNormalizeDesc, tvBootAutoStartDesc, tvLyricFollowDesc, tvClearCacheDesc, tvGalleryShareTitle, tvGalleryShareDesc, tvLyricShareTitle, tvLyricShareDesc;
+    /** 画廊点播开关与文案（允许乐酷桌面等外部应用点侧边封面精准切歌） */
+    private SwitchCompat switchGalleryPlayAt;
+    private TextView tvGalleryPlayAtTitle, tvGalleryPlayAtDesc;
     /** 歌词大小（横竖屏各自档位：标题/描述/行标签/数值/±按钮） */
     private TextView tvLyricSizeTitle, tvLyricSizeDesc, tvLyricSizeLandLabel, tvLyricSizePortraitLabel;
     private TextView tvLyricSizeLandValue, tvLyricSizePortraitValue;
@@ -250,6 +259,9 @@ public class SettingsFragment extends BaseFloatFragment {
         setupAutoResumeSwitch(view);
         setupVolumeNormalizeSwitch(view);
         setupRadioProbeSwitch(view);
+        setupGalleryShareSwitch(view);
+        setupGalleryPlayAtSwitch(view);
+        setupLyricShareSwitch(view);
         setupBootAutoStartSwitch(view);
         setupAutoHideControls(view);
         setupLyricColorSelector(view);
@@ -351,6 +363,15 @@ public class SettingsFragment extends BaseFloatFragment {
         tvNightStartLabel = view.findViewById(R.id.tv_night_start_label);
         tvNightStartValue = view.findViewById(R.id.tv_night_start_value);
         timeSelectorRow = view.findViewById(R.id.time_selector_row);
+        switchGalleryShare = view.findViewById(R.id.switch_gallery_share);
+        tvGalleryShareTitle = view.findViewById(R.id.tv_gallery_share_title);
+        tvGalleryShareDesc = view.findViewById(R.id.tv_gallery_share_desc);
+        switchGalleryPlayAt = view.findViewById(R.id.switch_gallery_play_at);
+        tvGalleryPlayAtTitle = view.findViewById(R.id.tv_gallery_play_at_title);
+        tvGalleryPlayAtDesc = view.findViewById(R.id.tv_gallery_play_at_desc);
+        switchLyricShare = view.findViewById(R.id.switch_lyric_share);
+        tvLyricShareTitle = view.findViewById(R.id.tv_lyric_share_title);
+        tvLyricShareDesc = view.findViewById(R.id.tv_lyric_share_desc);
     }
 
     private void applyTheme() {
@@ -643,7 +664,7 @@ public class SettingsFragment extends BaseFloatFragment {
     /** 全部设置开关集合（初始化前为 null，调用方需判空） */
     private SwitchCompat[] allSwitches() {
         return new SwitchCompat[]{switchNight, switchAutoTheme, switchFloat, switchSpectrum,
-                switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchVolumeNormalize, switchRadioProbe, switchBootAutoStart, switchLyricFollowCover};
+                switchLocalCover, switchLocalLyric, switchAutoResume, switchAutoResumeLyricEffect, switchUpdatePush, switchVolumeNormalize, switchRadioProbe, switchBootAutoStart, switchLyricFollowCover, switchGalleryShare, switchGalleryPlayAt, switchLyricShare};
     }
 
     /** 按当前日夜模式刷新全部开关颜色 */
@@ -1133,6 +1154,58 @@ public class SettingsFragment extends BaseFloatFragment {
             Toast.makeText(requireContext(),
                     isChecked ? "已开启电台智能测速" : "已关闭电台智能测速",
                     Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    // ========== 对外共享开关（乐酷桌面画廊等：队列广播 + 封面镜像公共目录）==========
+
+    private void setupGalleryShareSwitch(View view) {
+        if (switchGalleryShare == null) return;
+        applyItemTheme(tvGalleryShareTitle, tvGalleryShareDesc);
+
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_GALLERY_SHARE, com.jingxin.jingxinmusic.util.CoverPublicUtil.GALLERY_SHARE_DEFAULT);
+        switchGalleryShare.setChecked(enabled);
+        applySwitchTint(switchGalleryShare);
+        switchGalleryShare.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean(KEY_GALLERY_SHARE, isChecked).apply();
+            Toast.makeText(requireContext(),
+                    isChecked ? "已开启对外共享" : "已关闭对外共享", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    // ========== 画廊点播开关（乐酷桌面点侧边封面精准切歌）==========
+
+    private void setupGalleryPlayAtSwitch(View view) {
+        if (switchGalleryPlayAt == null) return;
+        applyItemTheme(tvGalleryPlayAtTitle, tvGalleryPlayAtDesc);
+
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_GALLERY_PLAY_AT, false);
+        switchGalleryPlayAt.setChecked(enabled);
+        applySwitchTint(switchGalleryPlayAt);
+        switchGalleryPlayAt.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean(KEY_GALLERY_PLAY_AT, isChecked).apply();
+            Toast.makeText(requireContext(),
+                    isChecked ? "已允许桌面点播切歌" : "已禁止桌面点播切歌", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    // ========== 对外共享歌词开关（歌词复制到 Download/lyrics/）==========
+
+    private void setupLyricShareSwitch(View view) {
+        if (switchLyricShare == null) return;
+        applyItemTheme(tvLyricShareTitle, tvLyricShareDesc);
+
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(KEY_LYRIC_SHARE,
+                com.jingxin.jingxinmusic.util.LyricPublicUtil.LYRIC_SHARE_DEFAULT);
+        switchLyricShare.setChecked(enabled);
+        applySwitchTint(switchLyricShare);
+        switchLyricShare.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.edit().putBoolean(KEY_LYRIC_SHARE, isChecked).apply();
+            Toast.makeText(requireContext(),
+                    isChecked ? "已开启歌词共享" : "已关闭歌词共享", Toast.LENGTH_SHORT).show();
         });
     }
 

@@ -26,6 +26,24 @@ public class LyricPublicUtil {
     private static final String TAG = "LyricPublicUtil";
     private static final String PUBLIC_DIR_NAME = "lyrics";
 
+    /** 设置项所在 SP 文件（与 SettingsFragment.PREFS_NAME 一致） */
+    public static final String PREFS_SETTINGS = "app_settings";
+    /** 开关 Key：把歌词文件复制到公共目录供外部应用读取 */
+    public static final String KEY_LYRIC_SHARE = "lyric_share";
+    /** 默认开启（沿用此前行为） */
+    public static final boolean LYRIC_SHARE_DEFAULT = true;
+
+    /** 是否允许把歌词复制到公共目录（关闭后完全不写公共目录） */
+    public static boolean isShareEnabled(Context context) {
+        if (context == null) return LYRIC_SHARE_DEFAULT;
+        try {
+            return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_LYRIC_SHARE, LYRIC_SHARE_DEFAULT);
+        } catch (Throwable t) {
+            return LYRIC_SHARE_DEFAULT;
+        }
+    }
+
     /**
      * 将歌词文件复制到公共下载目录
      * @param context 上下文
@@ -33,6 +51,8 @@ public class LyricPublicUtil {
      */
     public static void copyToPublicDir(Context context, File srcFile) {
         if (srcFile == null || !srcFile.exists()) return;
+        // 设置里关掉对外共享歌词：不复制、不建目录
+        if (!isShareEnabled(context)) return;
 
         try {
             if (Build.VERSION.SDK_INT >= 29) {

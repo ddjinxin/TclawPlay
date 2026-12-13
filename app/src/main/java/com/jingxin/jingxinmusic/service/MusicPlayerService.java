@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Binder;
@@ -53,6 +54,7 @@ import com.jingxin.jingxinmusic.util.MusicScanner;
 import com.jingxin.jingxinmusic.util.KrcParser;
 import com.jingxin.jingxinmusic.util.LoudnessScanner;
 import com.jingxin.jingxinmusic.util.LyricPublicUtil;
+import com.jingxin.jingxinmusic.util.CoverPublicUtil;
 import com.jingxin.jingxinmusic.util.SoftwareEqProcessor;
 import com.jingxin.jingxinmusic.util.WebDavCacheManager;
 
@@ -102,6 +104,14 @@ public class MusicPlayerService extends Service {
     public static final String EXTRA_SONG_ALBUM_ART = "album_art";
     public static final String EXTRA_SONG_INDEX = "song_index";
     public static final String EXTRA_AUDIO_SESSION_ID = "audio_session_id";
+    // 画廊同步广播（对外公开，供乐酷桌面等第三方读取完整播放列表与 B 站封面）
+    public static final String ACTION_GALLERY_SYNC = "com.jingxin.jingxinmusic.GALLERY_SYNC";
+    // 画廊同步请求：外部应用启动后反过来索要一帧当前队列，解决广播时序问题
+    public static final String ACTION_GALLERY_REQUEST = "com.jingxin.jingxinmusic.GALLERY_REQUEST";
+    // 画廊点播：乐酷桌面点侧边封面精准切歌（两点开关均开启才响应）
+    public static final String ACTION_GALLERY_PLAY_AT = "com.jingxin.jingxinmusic.GALLERY_PLAY_AT";
+    public static final String EXTRA_GALLERY_PLAY_INDEX = "gallery_play_index";
+    public static final String TARGET_PACKAGE_LECO = "com.lecoauto";
     public static final String EXTRA_LRC_FILE_PATH = "lrc_file_path";  // LRC歌词文件路径（供外部应用）
     public static final String EXTRA_KRC_FILE_PATH = "krc_file_path";  // KRC歌词文件路径（供外部应用）
     // 播放顺序模式
@@ -261,6 +271,55 @@ public class MusicPlayerService extends Service {
             doUpdateMediaSessionMetadataForce();
         }
     };
+
+    // 画廊同步请求接收器（乐酷桌面等外部端启动后主动索要当前队列）
+    private BroadcastReceiver galleryRequestReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!ACTION_GALLERY_REQUEST.equals(intent.getAction())) return;
+            sendGallerySyncBroadcast(currentIndex);
+        }
+    };
+
+    // 画廊点播接收器（乐酷桌面点侧边封面精准切歌）
+    private BroadcastReceiver galleryPlayAtReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!ACTION_GALLERY_PLAY_AT.equals(intent.getAction())) return;
+                    // 安全闸门：对外共享关闭或点播开关关闭时不响应
+                    // 2026-12-13 起 KEY_GALLERY_PLAY_AT 默认关（与对外共享总闸同改：默认保守，手动开启）
+                    if (!CoverPublicUtil.isShareEnabled(MusicPlayerService.this)
+                            || !getSharedPreferences(com.jingxin.jingxinmusic.fragment.SettingsFragment.PREFS_NAME, MODE_PRIVATE)
+                                    .getBoolean(com.jingxin.jingxinmusic.fragment.SettingsFragment.KEY_GALLERY_PLAY_AT, false)) return;
+            int index = intent.getIntExtra(EXTRA_GALLERY_PLAY_INDEX, -1);
+            if (index < 0 || index >= playlist.size()) return;
+            final int pos = index;
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    playSongAtPosition(pos);
+                }
+            });
+        }
+    };
+
+    // 共享开关监听：设置里打开后立即推一帧，关闭后不再推送/导出
+    private SharedPreferences gallerySharePrefs;
+    private final SharedPreferences.OnSharedPreferenceChangeListener galleryShareChangeListener =
+            new SharedPreferences.OnSharedPreferenceChangeListener() {
+                @Override
+                public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+                    if (!CoverPublicUtil.KEY_GALLERY_SHARE.equals(key)) return;
+                    if (CoverPublicUtil.isShareEnabled(MusicPlayerService.this)) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                sendGallerySyncBroadcast(currentIndex);
+                            }
+                        });
+                    }
+                }
+            };
 
     // ========== 生命周期 ==========
 
@@ -548,6 +607,18 @@ public class MusicPlayerService extends Service {
         IntentFilter lyricFilter = new IntentFilter(ACTION_LYRIC_AVAILABLE);
         CompatUtil.safeRegisterReceiver(this, lyricAvailableReceiver, lyricFilter);
 
+        // 注册画廊同步请求（来自乐酷桌面等外部应用，需 EXPORTED）
+        IntentFilter galleryFilter = new IntentFilter(ACTION_GALLERY_REQUEST);
+        CompatUtil.safeRegisterReceiverExported(this, galleryRequestReceiver, galleryFilter);
+
+        // 注册画廊点播（乐酷桌面点侧边封面精准切歌，需 EXPORTED）
+        IntentFilter galleryPlayFilter = new IntentFilter(ACTION_GALLERY_PLAY_AT);
+        CompatUtil.safeRegisterReceiverExported(this, galleryPlayAtReceiver, galleryPlayFilter);
+
+        // 监听设置里的共享开关（关→停推、停导出；开→立即推一帧）
+        gallerySharePrefs = getSharedPreferences(CoverPublicUtil.PREFS_SETTINGS, MODE_PRIVATE);
+        gallerySharePrefs.registerOnSharedPreferenceChangeListener(galleryShareChangeListener);
+
         // 启动为前台服务
         CompatUtil.safeStartForeground(this, NOTIFICATION_ID, buildNotification("静心音乐", "准备播放..."));
 
@@ -645,6 +716,17 @@ public class MusicPlayerService extends Service {
         } catch (Exception ignored) {}
         try {
             unregisterReceiver(lyricAvailableReceiver);
+        } catch (Exception ignored) {}
+        try {
+            unregisterReceiver(galleryRequestReceiver);
+        } catch (Exception ignored) {}
+        try {
+            unregisterReceiver(galleryPlayAtReceiver);
+        } catch (Exception ignored) {}
+        try {
+            if (gallerySharePrefs != null) {
+                gallerySharePrefs.unregisterOnSharedPreferenceChangeListener(galleryShareChangeListener);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -1789,6 +1871,109 @@ public class MusicPlayerService extends Service {
     private void setPlaylist(List<Song> songs) {
         this.playlist = new ArrayList<>(songs);
         this.currentIndex = -1;
+        sendGallerySyncBroadcast(this.currentIndex);
+    }
+
+    /**
+     * 对外广播完整播放列表（跨应用）：乐酷桌面等第三方的封面墙、队列展示用。
+     * B 站/云盘源无本地文件，附带 coverUrl 供接收方自行下载封面；本地源附带文件路径。
+     * 封面 URL 统一 https（接收方 targetSdk 28 默认禁止明文 HTTP）。
+     */
+    private void sendGallerySyncBroadcast(int index) {
+        try {
+            // 设置项关闭：不广播、不导出封面，完全不做任何对外动作
+            if (!CoverPublicUtil.isShareEnabled(this)) return;
+            if (playlist == null || playlist.isEmpty()) return;
+            int n = Math.min(playlist.size(), 500);
+            String[] titles = new String[n];
+            String[] artists = new String[n];
+            String[] paths = new String[n];
+            String[] coverUrls = new String[n];
+            String[] coverFiles = new String[n];
+            for (int i = 0; i < n; i++) {
+                Song s = playlist.get(i);
+                titles[i] = s.title == null ? "" : s.title;
+                artists[i] = s.artist == null ? "" : s.artist;
+                paths[i] = (s.filePath != null && s.filePath.startsWith("/")) ? s.filePath : "";
+                String cu = s.coverUrl;
+                if (cu != null && cu.startsWith("//")) cu = "https:" + cu;
+                else if (cu != null && cu.startsWith("http://")) cu = "https://" + cu.substring(7);
+                coverUrls[i] = (cu != null && cu.startsWith("http")) ? cu : "";
+                coverFiles[i] = galleryCoverPath(s);
+            }
+            Intent it = new Intent(ACTION_GALLERY_SYNC);
+            it.putExtra("titles", titles);
+            it.putExtra("artists", artists);
+            it.putExtra("paths", paths);
+            it.putExtra("cover_urls", coverUrls);
+            it.putExtra("cover_files", coverFiles);
+            it.putExtra("index", index);
+            // 定向乐酷桌面投递（隐式广播在部分系统版本会被过滤，定向最稳）
+            it.setPackage(TARGET_PACKAGE_LECO);
+            sendBroadcast(it);
+            // 缺失的封面后台补拷到公共目录，拷完再推一帧（乐酷先拿文件路径）
+            exportMissingGalleryCovers(new ArrayList<>(playlist.subList(0, n)), index);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 已把封面导出到公共目录的歌曲名集合（本进程去重） */
+    private final Set<String> galleryCoverExported = Collections.synchronizedSet(new java.util.HashSet<String>());
+    private volatile boolean galleryCoverExporting = false;
+
+    /** 歌曲在公共目录的封面路径（未导出时返回空串，由导出线程处理） */
+    private String galleryCoverPath(Song s) {
+        try {
+            if (s == null || s.title == null) return "";
+            String name = Song.toFileName(s.title, s.artist) + ".jpg";
+            File pub = new File(CoverPublicUtil.publicDir(), name);
+            if (pub.exists() && pub.length() > 0) return pub.getAbsolutePath();
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** 把缓存里的封面批量镜像到公共目录（乐酷等第三方按路径直读） */
+    private void exportMissingGalleryCovers(final List<Song> songs, final int index) {
+        if (songs == null || songs.isEmpty() || galleryCoverExporting) return;
+        galleryCoverExporting = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean copied = false;
+                try {
+                    File cacheDir = getExternalFilesDir("covers");
+                    if (cacheDir != null && cacheDir.isDirectory()) {
+                        for (Song s : songs) {
+                            // 导出途中用户关掉开关：立刻停止
+                            if (!CoverPublicUtil.isShareEnabled(MusicPlayerService.this)) return;
+                            if (s == null || s.title == null) continue;
+                            String name = Song.toFileName(s.title, s.artist) + ".jpg";
+                            if (galleryCoverExported.contains(name)) continue;
+                            File src = new File(cacheDir, name);
+                            if (!src.exists() || src.length() == 0) continue;
+                            File pub = new File(CoverPublicUtil.publicDir(), name);
+                            if (!pub.exists() || pub.length() != src.length()) {
+                                if (!CoverPublicUtil.copyToPublicDir(MusicPlayerService.this, src)) continue;
+                                copied = true;
+                            }
+                            galleryCoverExported.add(name);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    galleryCoverExporting = false;
+                }
+                if (copied) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            sendGallerySyncBroadcast(currentIndex);
+                        }
+                    });
+                }
+            }
+        }, "GalleryCoverExport").start();
     }
 
     private void setPlayOrder(int order) {
@@ -2077,6 +2262,8 @@ public class MusicPlayerService extends Service {
 
         // Service 自己也加载封面（PlayerActivity 不在前台时保证封面也能加载到缓存）
         ensureCoverCached(song);
+        // 对外同步画廊列表（乐酷桌面封面墙等第三方）
+        sendGallerySyncBroadcast(index);
     }
 
     /**
@@ -2145,6 +2332,8 @@ public class MusicPlayerService extends Service {
      */
     private String[] syncLyricToPublicDir(Song song) {
         String[] result = new String[]{null, null};
+        // 设置里关掉对外共享歌词：不查公共目录、不复制、也不对外暴露路径
+        if (!LyricPublicUtil.isShareEnabled(this)) return result;
         // 文件命名用原始标题（sanitizeFileName），搜索用清洗后的标题
         String safeName = FileUtil.sanitizeFileName(song.title);
         File lyricsDir = new File(getExternalFilesDir(null), "lyrics");

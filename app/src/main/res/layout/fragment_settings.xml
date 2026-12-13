@@ -636,6 +636,117 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
+        <!-- 对外共享开关（乐酷桌面画廊等：队列广播 + 封面镜像公共目录） -->
+        <LinearLayout
+            android:id="@+id/item_gallery_share"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_gallery_share_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="对外共享队列与封面"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/tv_gallery_share_desc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="向乐酷桌面等外部应用推送播放队列，并把封面复制到 Download/jingxinmusic/covers"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_gallery_share"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- 画廊点播开关（乐酷桌面点侧边封面精准切歌，默认开） -->
+        <LinearLayout
+            android:id="@+id/item_gallery_play_at"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_gallery_play_at_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="允许桌面点封面切歌"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/tv_gallery_play_at_desc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="在乐酷桌面画廊点击侧边封面直接播放该曲，关闭后点按仍可拖动"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_gallery_play_at"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- 对外共享歌词开关（歌词复制到 Download/lyrics/ 供外部应用读取） -->
+        <LinearLayout
+            android:id="@+id/item_lyric_share"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingVertical="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_lyric_share_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="对外共享歌词"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/tv_lyric_share_desc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="把歌词文件复制到 Download/lyrics，供乐酷桌面等外部应用读取"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_lyric_share"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
