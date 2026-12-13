@@ -81,11 +81,27 @@ public class HostActivity extends BaseFloatActivity {
     @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
         super.onMultiWindowModeChanged(isInMultiWindowMode);
+        // 车机宿主分屏进入/退出：窗口几何变了但根视图尺寸可能未被宿主 resize
+        // （View 被缩放而非重排），尺寸回调不触发，统一补发几何刷新广播兜底
+        sendWindowGeometryRefresh();
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // configChanges 声明了 orientation|screenSize|screenLayout 等，Activity 不重建；
+        // 此处集中补发一次刷新：宿主只改了窗口方向/尺寸、Fragment 视图未跟着重排时，
+        // onLayoutChange 不会触发，靠这条广播让播放页按最新窗口度量重算横竖屏
+        sendWindowGeometryRefresh();
+    }
+
+    /** 窗口几何变化统一通知：PlayerFragment 收到后按当前窗口度量重算方向并重排布局 */
+    private void sendWindowGeometryRefresh() {
+        try {
+            Intent i = new Intent("com.jingxin.jingxinmusic.FLOAT_LAYOUT_REFRESH");
+            i.setPackage(getPackageName());
+            sendBroadcast(i);
+        } catch (Exception ignored) {}
     }
 
     @Override

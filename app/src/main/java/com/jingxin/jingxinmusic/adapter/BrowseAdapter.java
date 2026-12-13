@@ -391,17 +391,22 @@ public class BrowseAdapter extends RecyclerView.Adapter<BrowseAdapter.ViewHolder
     }
 
     /**
-     * 根据屏幕高度计算歌名字号（PX）
-     * 纯比例缩放，无下限：竖屏 屏高×2%，横屏 屏高×2.5%
+     * 根据窗口高度计算歌名字号（PX）
+     * 纯比例缩放，无下限：竖屏 窗高×2%，横屏 窗高×2.5%
+     * 尺寸来源统一 WindowMetricsCompat（乐酷悬浮区域 → 本窗口可见区域）；
+     * 不能用 Configuration.orientation/DisplayMetrics：车机分屏下报告的是整屏，
+     * 竖屏分屏会被按横屏比例放大字号
      */
     private void initItemFontSize() {
         if (itemFontSizeInited || context == null) return;
-        android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
-        int screenHeight = dm.heightPixels;
-        boolean isLandscape = context.getResources().getConfiguration().orientation
-                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        android.graphics.Rect frame =
+                com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(context);
+        int windowWidth = frame.width();
+        int windowHeight = frame.height();
+        if (windowWidth <= 0 || windowHeight <= 0) return;
+        boolean isLandscape = windowWidth > windowHeight * 1.1f;
         float ratio = isLandscape ? 0.025f : 0.02f;
-        itemNamePx = screenHeight * ratio;
+        itemNamePx = windowHeight * ratio;
         itemFontSizeInited = true;
     }
 

@@ -92,9 +92,15 @@ public class LyricView extends View {
         if (w > 0 && h > 0) {
             return w <= h * 1.1f;
         }
-        // 兜底：系统方向
-        return getResources().getConfiguration().orientation
-                == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        // 兜底：WindowMetricsCompat 窗口可见区域（悬浮/detached 实例走乐酷悬浮区域，
+        // 普通窗口走本窗口度量）。不能用系统 Configuration：分屏/悬浮覆盖窗口下
+        // 报告的是整屏方向，竖屏分屏会被误判为横屏
+        android.graphics.Rect frame =
+                com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(this);
+        if (frame.width() > 0 && frame.height() > 0) {
+            return frame.width() <= frame.height() * 1.1f;
+        }
+        return true;
     }
 
     /** 竖屏字号基数：viewWidth 加回水平 margin，与歌名（全屏宽）同基数；横屏仍用 viewWidth */

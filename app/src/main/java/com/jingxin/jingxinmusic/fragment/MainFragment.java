@@ -602,6 +602,12 @@ public class MainFragment extends BaseFloatFragment {
                             applyLandscapeProportionalLayout();
                             // 列数只随页面宽高变化：当前网格（歌单rvList/其余rvBrowse）统一重算
                             applyGridSpanToActiveList();
+                            // 歌名字号同样按窗口几何重算：分屏/悬浮调整宽高不发 config 变化，
+                            // 不重置会沿用整屏高度算出的字号（竖屏分屏里字偏大）
+                            if (browseAdapter != null) {
+                                browseAdapter.resetItemFontSize();
+                                browseAdapter.notifyDataSetChanged();
+                            }
                         });
                     }
                 });
@@ -4372,10 +4378,23 @@ public class MainFragment extends BaseFloatFragment {
                 height = floatH;
             }
         }
-        // 最后回退到屏幕尺寸
+        // 最后回退到窗口可见区域尺寸：不能用 DisplayMetrics——车机分屏/悬浮下
+        // 那是整块屏幕（恒横屏），会把竖屏分页判成横屏（修复：横屏排版缩在竖屏区中间）
         if (width <= 0 || height <= 0) {
-            width = getResources().getDisplayMetrics().widthPixels;
-            height = getResources().getDisplayMetrics().heightPixels;
+            android.graphics.Rect frame =
+                    com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(mRootView);
+            if (frame.width() > 0 && frame.height() > 0) {
+                width = frame.width();
+                height = frame.height();
+            }
+        }
+        if ((width <= 0 || height <= 0) && getContext() != null) {
+            android.graphics.Rect frame =
+                    com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(getContext());
+            if (frame.width() > 0 && frame.height() > 0) {
+                width = frame.width();
+                height = frame.height();
+            }
         }
         return width > height * 1.1f;
     }
@@ -4393,8 +4412,16 @@ public class MainFragment extends BaseFloatFragment {
                 screenWidth = floatW;
                 screenHeight = floatH;
             } else {
-                screenWidth = getResources().getDisplayMetrics().widthPixels;
-                screenHeight = getResources().getDisplayMetrics().heightPixels;
+                // 回退链同 isLandscapeMode：悬浮区域 → 窗口可见区域（勿用 DisplayMetrics，分屏下恒整屏）
+                android.graphics.Rect frame =
+                        com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(mRootView);
+                if (frame.width() > 0 && frame.height() > 0) {
+                    screenWidth = frame.width();
+                    screenHeight = frame.height();
+                } else {
+                    screenWidth = getResources().getDisplayMetrics().widthPixels;
+                    screenHeight = getResources().getDisplayMetrics().heightPixels;
+                }
             }
         }
         boolean isLandscape = isLandscapeMode();

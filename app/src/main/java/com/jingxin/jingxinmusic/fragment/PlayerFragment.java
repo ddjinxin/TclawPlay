@@ -611,21 +611,11 @@ public class PlayerFragment extends BaseFloatFragment {
         mRootView.getViewTreeObserver().addOnGlobalLayoutListener(this::refreshTopAvoidance);
 
         // 延迟检测横屏模式（等视图布局完成）
-        // 用 ViewTreeObserver 监听布局变化，自动切换横竖屏布局
+        // 用根布局 onLayoutChange（root_layout）监听尺寸变化自动切换横竖屏布局。
+        // 注意不能挂 android.R.id.content：Fragment inflate 出的 view 里永远找不到它
+        // （旧代码挂在这里的监听从未生效过），方向变化兜底依赖下方 rootFrameLayout 的
+        // onLayoutChange + HostActivity 配置变化时的 FLOAT_LAYOUT_REFRESH 广播
         isLandscapeMode = false;
-        View rootView = view.findViewById(android.R.id.content);
-        if (rootView != null) {
-            rootView.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-                if (isActivityGone()) return;
-                boolean wasLandscape = isLandscapeMode;
-                detectAndApplyLandscapeMode();
-                if (wasLandscape != isLandscapeMode) {
-                    applyLayoutMode();
-                    updateThemeUI();
-                    updateLayoutForMode(lyricView.getDisplayMode());
-                }
-            });
-        }
 
         // 在根 FrameLayout 上监听尺寸变化（车机调整应用宽度时触发）
         android.widget.FrameLayout rootFrameLayout = view.findViewById(R.id.root_layout);

@@ -60,31 +60,35 @@ public class CoverSceneHelper {
 
     /**
      * 获取根 FrameLayout 的实际宽度
+     * 回退链：根视图实测宽 → 乐酷悬浮区域宽 → 窗口可见区域宽（WindowMetricsCompat，
+     * 分屏/悬浮下不再用 DisplayMetrics——那是整块屏幕，会把竖屏分屏判成横屏）
      */
     public int getLayoutWidth() {
         int pw = rootLayout.getWidth();
         if (pw > 0) return pw;
-        // 悬浮模式下优先取乐酷发送的悬浮区域宽度
         int floatW = com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().getFloatWidth();
         if (floatW > 0) return floatW;
-        return rootLayout.getResources().getDisplayMetrics().widthPixels;
+        android.graphics.Rect frame =
+                com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(rootLayout);
+        return frame.width() > 0 ? frame.width()
+                : rootLayout.getResources().getDisplayMetrics().widthPixels;
     }
 
     /**
      * 获取根 FrameLayout 的实际可用高度
+     * 回退链：根视图实测高 → 乐酷悬浮区域高 → 窗口可见区域高。
+     * 注意不再用「DisplayMetrics − 状态栏 − 导航栏」手算：windowFrame 已按
+     * WindowMetrics/可见区域天然扣栏，且旧实现的 Math.max(height, 整屏高)
+     * 会把扣栏结果整个作废（高度恒为整屏，导致内容整体偏移、方向误判）
      */
     public int getAvailableScreenHeight() {
         int ph = rootLayout.getHeight();
         if (ph > 0) return ph;
-        // 悬浮模式下优先取乐酷发送的悬浮区域高度
         int floatH = com.jingxin.jingxinmusic.floatwindow.LecoFloatManager.getInstance().getFloatHeight();
         if (floatH > 0) return floatH;
-        int height = rootLayout.getResources().getDisplayMetrics().heightPixels;
-        // 减去系统栏
-        int resourceId = rootLayout.getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (resourceId > 0) height -= rootLayout.getResources().getDimensionPixelSize(resourceId);
-        int navResourceId = rootLayout.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
-        if (navResourceId > 0) height -= rootLayout.getResources().getDimensionPixelSize(navResourceId);
-        return Math.max(height, rootLayout.getResources().getDisplayMetrics().heightPixels);
+        android.graphics.Rect frame =
+                com.jingxin.jingxinmusic.util.WindowMetricsCompat.windowFrame(rootLayout);
+        if (frame.height() > 0) return frame.height();
+        return rootLayout.getResources().getDisplayMetrics().heightPixels;
     }
 }
