@@ -51,7 +51,7 @@ michael007js，无明确许可声明，特此注明出处并致谢）。
 ### v1.0.9.9 (2026-12)
 #### 新功能
 
-- **第10播放风格「画廊」** — 3D 封面墙：自研轨道式非等距槽位排布、中心吸附、两侧绕 Y 轴叠压透视，封面带倒影；当前播放封面持续摇摆指示；竖屏显示歌名歌手、横屏仅歌词
+- **新增画廊播放风格** — 3D 封面墙：自研轨道式非等距槽位排布、中心吸附、两侧绕 Y 轴叠压透视，封面带倒影；当前播放封面持续摇摆指示；竖屏显示歌名歌手、横屏仅歌词
 
 #### 优化
 
@@ -389,7 +389,7 @@ michael007js，无明确许可声明，特此注明出处并致谢）。
 ### v1.0.9.9 (2026-12)
 #### New Features
 
-- **10th playback style "Gallery"** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
+- **New gallery playback style** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
 
 #### Improvements
 
@@ -1198,7 +1198,7 @@ Wave Ring) are ported from
 ### v1.0.9.9 (2026-12)
 #### New Features
 
-- **10th playback style "Gallery"** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
+- **New gallery playback style** — 3D cover wall: custom track-based non-uniform slot layout, center snapping, Y-axis layered perspective on both sides, covers with reflections; now-playing cover keeps a swaying indicator; portrait shows title/artist, landscape shows lyrics only
 
 #### Improvements
 
